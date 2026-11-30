@@ -494,15 +494,15 @@
     const months = [...new Set(rows.map((r) => r.date.slice(0, 7)))].sort();
     const sel = $('#f-month');
     sel.innerHTML = `<option value="">全部月份</option>${months.map((m) => `<option value="${m}" ${ui.f.month === m ? 'selected' : ''}>${m}</option>`).join('')}`;
-    const posts = [...new Set(rows.map((r) => r.postDate).filter(Boolean))].sort().reverse();
-    if (rows.some((r) => !r.postDate)) posts.unshift('未入账');
-    if (ui.f.post && !posts.includes(ui.f.post)) ui.f.post = '';
-    $('#f-post').innerHTML = `<option value="">全部入账日</option>${posts.map((d) => `<option value="${d}" ${ui.f.post === d ? 'selected' : ''}>${d === '未入账' ? d : `入账 ${d}`}</option>`).join('')}`;
+    const posts = rows.map((r) => r.postDate).filter(Boolean).sort();
+    const fp = $('#f-post');
+    fp.min = posts[0] || ''; fp.max = posts[posts.length - 1] || '';
+    if (fp.value !== ui.f.post) fp.value = ui.f.post;
     const f = ui.f, q = f.q.trim().toLowerCase();
     const list = rows.filter((r) => {
       if (f.ch && r.channel !== f.ch) return false;
       if (f.month && !r.date.startsWith(f.month)) return false;
-      if (f.post && (r.postDate || '未入账') !== f.post) return false;
+      if (f.post && r.postDate !== f.post) return false;
       if (f.dining && r.dining !== '是') return false;
       if (f.noelig && r.elig !== '否') return false;
       if (q && !`${r.desc} ${r.merchant} ${r.authCode} ${r.mcc} ${r.mccName} ${r.notes.join(' ')}`.toLowerCase().includes(q)) return false;
@@ -558,7 +558,7 @@
       const dayAct = actuals ? o.day : S(l, 'rcTotal', (r) => { const a = unitOf(r.card4)?.actuals[k]; return a !== undefined && a !== ''; });
       if (!pending && act !== undefined && act !== '') { T.act += Number(act); T.actDay += dayAct; }
       return `<tr class="${pending ? 'dim' : ''}" data-k="${k}" data-day="${dayAct}">
-        <td><button type="button" class="link" data-post="${k}" title="查看该入账日的交易明细">${k}</button></td>
+        <td>${pending ? k : `<button type="button" class="link" data-post="${k}" title="查看该入账日的交易明细">${k}</button>`}</td>
         <td class="num">${pending ? '' : actuals ? `<input class="actual" type="text" inputmode="decimal" autocomplete="off" data-k="${k}" value="${act ?? ''}" aria-label="${k} 实际到账">` : (act ?? '')}</td>
         <td class="num"><b>${money(o.day)}</b></td>
         <td class="num diff"></td><td class="num cum"></td>
@@ -718,7 +718,7 @@
       renderTx();
     });
     $('#f-month').addEventListener('change', (e) => { ui.f.month = e.target.value; renderTx(); });
-    $('#f-post').addEventListener('change', (e) => { ui.f.post = e.target.value; renderTx(); });
+    $('#f-post').addEventListener('input', (e) => { ui.f.post = e.target.value; renderTx(); });
     $('#tbl-rc').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-post]'); if (!b) return;
       // 只按入账日筛选，清掉其他条件，避免看漏
