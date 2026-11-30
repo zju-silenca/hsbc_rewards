@@ -55,10 +55,15 @@ for (const [ref, src] of Object.entries(assets)) {
   map[ref] = name;
 }
 
+// 供下载的油猴脚本（dev 站换成独立的 dev 脚本），版本号写进 HTML 供看板判断已安装的脚本是否过旧
+const servedScript = isDev ? devScript(readFileSync(distSrc, 'utf8')) : readFileSync(distSrc, 'utf8');
+const servedVersion = (servedScript.match(/^\/\/ @version\s+(\S+)/m) || [])[1];
+if (!servedVersion) throw new Error('供下载的脚本里没有 @version');
+
 // 2. HTML：替换引用，并检查没有遗漏的本地 CSS/JS 引用
 for (const f of readdirSync(pub(''))) {
   if (!f.endsWith('.html')) continue;
-  const html = readFileSync(pub(f), 'utf8').replace(/(\s(?:src|href)=")([^"]+)(")/g, (m, a, ref, b) => (map[ref] ? a + map[ref] + b : m));
+  const html = readFileSync(pub(f), 'utf8').split('%SCRIPT_VERSION%').join(servedVersion).replace(/(\s(?:src|href)=")([^"]+)(")/g, (m, a, ref, b) => (map[ref] ? a + map[ref] + b : m));
   const left = [...html.matchAll(/\s(?:src|href)="([^":]+\.(?:css|js))"/g)].map((x) => x[1]).filter((r) => !r.startsWith('assets/') && !r.endsWith('.user.js'));
   if (left.length) throw new Error(`${f} 引用了未打包的文件：${left.join(', ')}`);
   writeFileSync(out(f), html);
@@ -68,8 +73,7 @@ for (const f of readdirSync(pub(''))) {
 // 开发测试站不让搜索引擎收录
 writeFileSync(out('_headers'), readFileSync(pub('_headers'), 'utf8') + (isDev ? '\n/*\n  X-Robots-Tag: noindex\n' : ''));
 // 以 .user.js 结尾提供，油猴会识别并弹出安装/更新页（固定地址，不能加哈希）
-const dist = readFileSync(distSrc, 'utf8');
-writeFileSync(out('hsbc_bill_export.user.js'), isDev ? devScript(dist) : dist);
+writeFileSync(out('hsbc_bill_export.user.js'), servedScript);
 
 const version = {
   web: JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version,

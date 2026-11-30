@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta name="script-version" content="%SCRIPT_VERSION%">
   <title>账单返利看板</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='16' width='6' height='13' rx='2' fill='%232a78d6'/%3E%3Crect x='13' y='9' width='6' height='20' rx='2' fill='%23eb6834'/%3E%3Crect x='23' y='3' width='6' height='26' rx='2' fill='%231baf7a'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="app.css">
@@ -20,6 +21,7 @@
     <div class="actions">
       <select class="btn card-sel" id="card-sel" aria-label="选择信用卡" hidden></select>
       <button class="btn" id="btn-params" type="button" disabled>⚙ 参数</button>
+      <button class="btn warn" id="btn-update" type="button" hidden>⬆ 更新脚本</button>
       <button class="btn" id="btn-help" type="button" hidden>? 帮助</button>
       <button class="btn" id="btn-import" type="button">导入文件</button>
       <button class="btn primary" id="btn-export" type="button" disabled>导出 Excel</button>
@@ -149,6 +151,26 @@
     <div class="help" data-help></div>
     <div class="dlg-f end">
       <button type="button" class="btn primary" data-close>知道了</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-update" class="dlg dlg-help" aria-labelledby="dlg-update-title">
+    <div class="dlg-h">
+      <h2 id="dlg-update-title">油猴脚本有新版本</h2>
+      <button type="button" class="btn ghost icon" data-close aria-label="关闭">✕</button>
+    </div>
+    <div class="help">
+      <p>已安装的脚本：<b id="upd-cur">旧版本</b>，最新版：<b id="upd-new"></b>。</p>
+      <p>旧脚本的计算规则和看板可能不一致，拉取账单、导出 Excel 的结果会有差异，建议更新。</p>
+      <ol>
+        <li>点下面的「更新脚本」，扩展会打开安装页，点「安装」或「更新」。</li>
+        <li>更新完成后回到本页，点「刷新页面」。</li>
+      </ol>
+      <p class="ext-links"><a class="btn primary" href="hsbc_bill_export.user.js">更新脚本</a></p>
+    </div>
+    <div class="dlg-f end">
+      <button type="button" class="btn ghost" data-close>稍后</button>
+      <button type="button" class="btn" id="btn-reload">刷新页面</button>
     </div>
   </dialog>
 

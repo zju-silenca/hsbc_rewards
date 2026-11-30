@@ -2,7 +2,7 @@
 // @name         HSBC 信用卡账单导出 + Pulse 返利计算
 // @namespace    hsbc-bill-export
 // @license      MIT
-// @version      4.2.8
+// @version      4.2.9
 // @description  在汇丰网银页面捕获/拉取信用卡交易记录，累计保存并在在线看板查看，一键导出 Excel（全公式：基础奖赏0.4%、Pulse特别奖赏2%、赏世界2%、内地餐饮3%、迎新礼、按入账日对账）
 // @match        https://www.hsbc.com.hk/*
 // @run-at       document-start
@@ -1092,6 +1092,9 @@
       const store = readStore();
       window.postMessage({
         type: 'br-data',
+        // 看板据此判断脚本是否需要更新；bridge 是消息格式版本，旧脚本（4.2.8 及以前）没有这两个字段
+        bridge: 1,
+        version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '',
         payload: store ? { ...store, settings: { ...(store.settings || {}), ...loadSettings() } } : null,
       }, HERE.origin);
     };
