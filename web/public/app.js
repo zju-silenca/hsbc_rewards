@@ -30,7 +30,7 @@
   let bridge = false;
   let detecting = true; // 启动后的几秒内还在等脚本，先不报「未检测到」
   let showPending = LS.get('br:pending', true);
-  const ui = { card: LS.get('br:card', ''), tab: 'tx', dailyMode: 'txn', f: { q: '', ch: '', month: '', dining: false, noelig: false } };
+  const ui = { card: LS.get('br:card', ''), tab: 'tx', dailyMode: 'txn', f: { q: '', ch: '', month: '', post: '', dining: false, noelig: false } };
 
   // ---------------- 格式化 ----------------
   const nf2 = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -494,37 +494,42 @@
     const months = [...new Set(rows.map((r) => r.date.slice(0, 7)))].sort();
     const sel = $('#f-month');
     sel.innerHTML = `<option value="">全部月份</option>${months.map((m) => `<option value="${m}" ${ui.f.month === m ? 'selected' : ''}>${m}</option>`).join('')}`;
+    const posts = rows.map((r) => r.postDate).filter(Boolean).sort();
+    const fp = $('#f-post');
+    fp.min = posts[0] || ''; fp.max = posts[posts.length - 1] || '';
+    if (fp.value !== ui.f.post) fp.value = ui.f.post;
     const f = ui.f, q = f.q.trim().toLowerCase();
     const list = rows.filter((r) => {
       if (f.ch && r.channel !== f.ch) return false;
       if (f.month && !r.date.startsWith(f.month)) return false;
+      if (f.post && r.postDate !== f.post) return false;
       if (f.dining && r.dining !== '是') return false;
       if (f.noelig && r.elig !== '否') return false;
       if (q && !`${r.desc} ${r.merchant} ${r.authCode} ${r.mcc} ${r.mccName} ${r.notes.join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
     });
     const tot = (k) => list.reduce((a, r) => a + r[k], 0);
-    const head = ['交易日期', '入账日期', '卡', '交易详情', '金额', '授权码', 'MCC', '商户类型', '餐饮', '计返利', '①基础', '②Pulse特别', '③赏世界', 'RC 合计', '备注'];
+    const head = ['交易日期', '入账日期', '预计 RC', '交易详情', '金额', '计返利', '餐饮', '①基础', '②Pulse特别', '③赏世界', '授权码', 'MCC', '商户类型', '备注', '卡'];
     const body = list.map((r) => {
       const d = defaults.get(r.id) || {};
       const eligChanged = r.elig !== d.elig && !r.refundOfId;
       const diningChanged = r.dining !== d.dining;
       const canToggle = !r.isCredit && r.channel !== 'PAYMENT';
       return `<tr class="${r.elig === '否' ? 'dim' : ''}">
-        <td>${r.date}</td><td>${r.postDate || '<span class="muted">未入账</span>'}</td><td>${esc(r.card4)}</td>
+        <td>${r.date}</td><td>${r.postDate || '<span class="muted">未入账</span>'}</td>
+        <td class="num"><b>${r.rcTotal ? money(r.rcTotal) : ''}</b></td>
         <td class="desc" title="${esc(r.desc)}"><span class="chip ${esc(r.channel)}">${esc(r.channel)}</span> ${esc(r.merchant || r.desc)}${r.city ? ` <span class="muted small">${esc(r.city)}</span>` : ''}</td>
         <td class="num ${r.amount < 0 ? 'neg' : ''}">${money(r.amount)}</td>
-        <td>${esc(r.authCode)}</td><td>${esc(r.mcc)}</td><td>${esc(r.mccName)}</td>
-        <td>${canToggle ? `<button type="button" class="toggle ${r.dining === '是' ? 'yes' : ''} ${diningChanged ? 'changed' : ''}" data-act="dining" data-id="${esc(r.id)}">${r.dining === '是' ? '餐饮' : '—'}</button>` : (r.dining === '是' ? '<span class="chip dining">餐饮</span>' : '')}</td>
         <td>${canToggle ? `<button type="button" class="toggle ${r.elig === '是' ? 'yes' : 'no'} ${eligChanged ? 'changed' : ''}" data-act="elig" data-id="${esc(r.id)}">${r.elig}</button>` : `<span class="muted small">${r.channel === 'PAYMENT' ? '还款' : `跟随原消费（${r.elig}）`}</span>`}</td>
+        <td>${canToggle ? `<button type="button" class="toggle ${r.dining === '是' ? 'yes' : ''} ${diningChanged ? 'changed' : ''}" data-act="dining" data-id="${esc(r.id)}">${r.dining === '是' ? '餐饮' : '—'}</button>` : (r.dining === '是' ? '<span class="chip dining">餐饮</span>' : '')}</td>
         <td class="num">${r.baseRC ? money(r.baseRC) : ''}</td><td class="num">${r.mobRC ? money(r.mobRC) : ''}</td><td class="num">${r.worldRC ? money(r.worldRC) : ''}</td>
-        <td class="num"><b>${r.rcTotal ? money(r.rcTotal) : ''}</b></td>
-        <td class="small">${esc(r.notes.join('；'))}</td></tr>`;
+        <td>${esc(r.authCode)}</td><td>${esc(r.mcc)}</td><td>${esc(r.mccName)}</td>
+        <td class="small">${esc(r.notes.join('；'))}</td><td>${esc(r.card4)}</td></tr>`;
     }).join('');
-    $('#tbl-tx').innerHTML = `<thead><tr>${head.map((h, i) => `<th class="${[4, 10, 11, 12, 13].includes(i) ? 'num' : ''}">${h}</th>`).join('')}</tr></thead>
+    $('#tbl-tx').innerHTML = `<thead><tr>${head.map((h, i) => `<th class="${[2, 4, 7, 8, 9].includes(i) ? 'num' : ''}">${h}</th>`).join('')}</tr></thead>
       <tbody>${body || `<tr><td colspan="${head.length}" class="muted">没有符合条件的交易</td></tr>`}</tbody>
-      <tfoot><tr><td colspan="4">${list.length} 条</td><td class="num">${money(tot('amount'))}</td><td colspan="5"></td>
-        <td class="num">${money(tot('baseRC'))}</td><td class="num">${money(tot('mobRC'))}</td><td class="num">${money(tot('worldRC'))}</td><td class="num">${money(tot('rcTotal'))}</td><td></td></tr></tfoot>`;
+      <tfoot><tr><td colspan="2">${list.length} 条</td><td class="num">${money(tot('rcTotal'))}</td><td></td><td class="num">${money(tot('amount'))}</td><td colspan="2"></td>
+        <td class="num">${money(tot('baseRC'))}</td><td class="num">${money(tot('mobRC'))}</td><td class="num">${money(tot('worldRC'))}</td><td colspan="5"></td></tr></tfoot>`;
   }
 
   // ---- 按入账日对账 ----
@@ -553,21 +558,23 @@
       const dayAct = actuals ? o.day : S(l, 'rcTotal', (r) => { const a = unitOf(r.card4)?.actuals[k]; return a !== undefined && a !== ''; });
       if (!pending && act !== undefined && act !== '') { T.act += Number(act); T.actDay += dayAct; }
       return `<tr class="${pending ? 'dim' : ''}" data-k="${k}" data-day="${dayAct}">
-        <td>${k}</td><td>${pending ? '' : stmtCell(k)}</td><td class="num">${o.n}</td>
-        <td class="num">${money(o.spend)}</td><td class="num">${o.ref ? money(o.ref) : ''}</td>
-        <td class="num">${money(o.b)}</td><td class="num">${money(o.m)}</td><td class="num">${money(o.w)}</td><td class="num"><b>${money(o.day)}</b></td>
-        <td class="num">${pending ? '' : actuals ? `<input class="actual" type="number" step="0.01" inputmode="decimal" data-k="${k}" value="${act ?? ''}" aria-label="${k} 实际到账">` : (act ?? '')}</td>
+        <td>${pending ? k : `<button type="button" class="link" data-post="${k}" title="查看该入账日的交易明细">${k}</button>`}</td>
+        <td class="num">${pending ? '' : actuals ? `<input class="actual" type="text" inputmode="decimal" autocomplete="off" data-k="${k}" value="${act ?? ''}" aria-label="${k} 实际到账">` : (act ?? '')}</td>
+        <td class="num"><b>${money(o.day)}</b></td>
         <td class="num diff"></td><td class="num cum"></td>
+        <td class="num">${o.n}</td><td class="num">${money(o.spend)}</td><td class="num">${o.ref ? money(o.ref) : ''}</td>
+        <td class="num">${money(o.b)}</td><td class="num">${money(o.m)}</td><td class="num">${money(o.w)}</td>
         <td class="num muted">${o.din ? money(o.din) : ''}</td><td class="num muted">${o.wq || ''}</td>
         <td class="small muted">${[...new Set(l.map((r) => md(r.date)))].join(', ')}</td></tr>`;
     }).join('');
-    $('#tbl-rc').innerHTML = `<thead><tr><th>入账日期</th><th>账单日</th><th class="num">笔数</th><th class="num">消费</th><th class="num">退款</th>
-      <th class="num">①基础 RC</th><th class="num">②Pulse 特别 RC</th><th class="num">③赏世界 RC</th><th class="num">当日应得</th><th class="num">实际到账</th><th class="num">差额</th><th class="num">累计差额</th>
+    $('#tbl-rc').innerHTML = `<thead><tr><th>入账日期</th><th class="num">实际到账</th><th class="num">预估到账</th><th class="num">差额</th><th class="num">累计差额</th>
+      <th class="num">笔数</th><th class="num">消费</th><th class="num">退款</th>
+      <th class="num">①基础 RC</th><th class="num">②Pulse 特别 RC</th><th class="num">③赏世界 RC</th>
       <th class="num">④内地餐饮签账（仅显示）</th><th class="num">⑤迎新 QR（仅显示）</th><th>交易日期</th></tr></thead>
       <tbody>${body}</tbody>
-      <tfoot><tr><td>合计</td><td></td><td class="num">${T.n}</td><td class="num">${money(T.spend)}</td><td class="num">${money(T.ref)}</td>
-        <td class="num">${money(T.b)}</td><td class="num">${money(T.m)}</td><td class="num">${money(T.w)}</td><td class="num">${money(T.day)}</td>
-        <td class="num" id="rc-act"></td><td class="num" id="rc-diff"></td><td></td><td></td><td></td><td></td></tr></tfoot>`;
+      <tfoot><tr><td>合计</td><td class="num" id="rc-act"></td><td class="num">${money(T.day)}</td><td class="num" id="rc-diff"></td><td></td>
+        <td class="num">${T.n}</td><td class="num">${money(T.spend)}</td><td class="num">${money(T.ref)}</td>
+        <td class="num">${money(T.b)}</td><td class="num">${money(T.m)}</td><td class="num">${money(T.w)}</td><td></td><td></td><td></td></tr></tfoot>`;
     updateRcDiffs();
   }
   /** 实际到账：单卡取该卡填写的值；「全部」把各卡填写的值相加（只读） */
@@ -576,11 +583,6 @@
     let v, any = false;
     for (const u of units) if (u.actuals[k] !== undefined && u.actuals[k] !== '') { v = (v || 0) + Number(u.actuals[k]); any = true; }
     return any ? Core.xround(v) : undefined;
-  }
-  function stmtCell(k) {
-    if (opts) return Core.stmtDateOf(k, opts.statementDay);
-    const v = [...new Set(units.map((u) => Core.stmtDateOf(k, u.opts.statementDay)))];
-    return v.join(' / ');
   }
   function updateRcDiffs() {
     let cum = 0, act = 0, exp = 0, any = false;
@@ -595,7 +597,9 @@
       cc.textContent = money(cum); cc.className = `num cum ${cum > 0.005 ? 'pos-diff' : cum < -0.005 ? 'neg-diff' : ''}`;
     });
     $('#rc-act').textContent = any ? money(act) : '';
-    $('#rc-diff').textContent = any ? money(act - exp) : '';
+    const td = act - exp, rd = $('#rc-diff');
+    rd.textContent = any ? money(td) : '';
+    rd.className = `num ${any && td > 0.005 ? 'pos-diff' : any && td < -0.005 ? 'neg-diff' : ''}`;
   }
 
   // ---- 参数 ----
@@ -714,6 +718,18 @@
       renderTx();
     });
     $('#f-month').addEventListener('change', (e) => { ui.f.month = e.target.value; renderTx(); });
+    $('#f-post').addEventListener('input', (e) => { ui.f.post = e.target.value; renderTx(); });
+    $('#tbl-rc').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-post]'); if (!b) return;
+      // 只按入账日筛选，清掉其他条件，避免看漏
+      ui.f = { q: '', ch: '', month: '', post: b.dataset.post, dining: false, noelig: false };
+      $('#f-q').value = ''; $('#f-dining').checked = false; $('#f-noelig').checked = false;
+      $$('#f-ch button').forEach((x) => x.classList.toggle('on', x.dataset.v === ''));
+      $('#tabs button[data-tab="tx"]').click();
+      renderTx();
+      $('#tbl-tx').closest('.table-wrap').scrollTop = 0;
+      $('#tabs').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
     $('#f-dining').addEventListener('change', (e) => { ui.f.dining = e.target.checked; renderTx(); });
     $('#f-noelig').addEventListener('change', (e) => { ui.f.noelig = e.target.checked; renderTx(); });
     $('#btn-reset-ovr').onclick = () => {
@@ -739,7 +755,10 @@
     $('#tbl-rc').addEventListener('input', (e) => {
       const i = e.target.closest('input.actual'); if (!i) return;
       if (!actuals) return;
-      if (i.value === '') delete actuals[i.dataset.k]; else actuals[i.dataset.k] = Number(i.value);
+      const t = i.value.trim();
+      if (t === '') delete actuals[i.dataset.k];
+      else if (/^-?\d*\.?\d+$|^-?\d+\.$/.test(t)) actuals[i.dataset.k] = Number(t);
+      else return; // 输入到一半（如只有「-」）先不保存
       saveActuals();
       updateRcDiffs();
     });
