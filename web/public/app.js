@@ -554,7 +554,7 @@
       if (!pending && act !== undefined && act !== '') { T.act += Number(act); T.actDay += dayAct; }
       return `<tr class="${pending ? 'dim' : ''}" data-k="${k}" data-day="${dayAct}">
         <td>${k}</td>
-        <td class="num">${pending ? '' : actuals ? `<input class="actual" type="number" step="0.01" inputmode="decimal" data-k="${k}" value="${act ?? ''}" aria-label="${k} 实际到账">` : (act ?? '')}</td>
+        <td class="num">${pending ? '' : actuals ? `<input class="actual" type="text" inputmode="decimal" autocomplete="off" data-k="${k}" value="${act ?? ''}" aria-label="${k} 实际到账">` : (act ?? '')}</td>
         <td class="num"><b>${money(o.day)}</b></td>
         <td class="num diff"></td><td class="num cum"></td>
         <td class="num">${o.n}</td><td class="num">${money(o.spend)}</td><td class="num">${o.ref ? money(o.ref) : ''}</td>
@@ -592,7 +592,9 @@
       cc.textContent = money(cum); cc.className = `num cum ${cum > 0.005 ? 'pos-diff' : cum < -0.005 ? 'neg-diff' : ''}`;
     });
     $('#rc-act').textContent = any ? money(act) : '';
-    $('#rc-diff').textContent = any ? money(act - exp) : '';
+    const td = act - exp, rd = $('#rc-diff');
+    rd.textContent = any ? money(td) : '';
+    rd.className = `num ${any && td > 0.005 ? 'pos-diff' : any && td < -0.005 ? 'neg-diff' : ''}`;
   }
 
   // ---- 参数 ----
@@ -736,7 +738,10 @@
     $('#tbl-rc').addEventListener('input', (e) => {
       const i = e.target.closest('input.actual'); if (!i) return;
       if (!actuals) return;
-      if (i.value === '') delete actuals[i.dataset.k]; else actuals[i.dataset.k] = Number(i.value);
+      const t = i.value.trim();
+      if (t === '') delete actuals[i.dataset.k];
+      else if (/^-?\d*\.?\d+$|^-?\d+\.$/.test(t)) actuals[i.dataset.k] = Number(t);
+      else return; // 输入到一半（如只有「-」）先不保存
       saveActuals();
       updateRcDiffs();
     });
