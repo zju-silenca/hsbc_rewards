@@ -553,21 +553,23 @@
       const dayAct = actuals ? o.day : S(l, 'rcTotal', (r) => { const a = unitOf(r.card4)?.actuals[k]; return a !== undefined && a !== ''; });
       if (!pending && act !== undefined && act !== '') { T.act += Number(act); T.actDay += dayAct; }
       return `<tr class="${pending ? 'dim' : ''}" data-k="${k}" data-day="${dayAct}">
-        <td>${k}</td><td>${pending ? '' : stmtCell(k)}</td><td class="num">${o.n}</td>
-        <td class="num">${money(o.spend)}</td><td class="num">${o.ref ? money(o.ref) : ''}</td>
-        <td class="num">${money(o.b)}</td><td class="num">${money(o.m)}</td><td class="num">${money(o.w)}</td><td class="num"><b>${money(o.day)}</b></td>
+        <td>${k}</td>
         <td class="num">${pending ? '' : actuals ? `<input class="actual" type="number" step="0.01" inputmode="decimal" data-k="${k}" value="${act ?? ''}" aria-label="${k} 实际到账">` : (act ?? '')}</td>
+        <td class="num"><b>${money(o.day)}</b></td>
         <td class="num diff"></td><td class="num cum"></td>
+        <td class="num">${o.n}</td><td class="num">${money(o.spend)}</td><td class="num">${o.ref ? money(o.ref) : ''}</td>
+        <td class="num">${money(o.b)}</td><td class="num">${money(o.m)}</td><td class="num">${money(o.w)}</td>
         <td class="num muted">${o.din ? money(o.din) : ''}</td><td class="num muted">${o.wq || ''}</td>
         <td class="small muted">${[...new Set(l.map((r) => md(r.date)))].join(', ')}</td></tr>`;
     }).join('');
-    $('#tbl-rc').innerHTML = `<thead><tr><th>入账日期</th><th>账单日</th><th class="num">笔数</th><th class="num">消费</th><th class="num">退款</th>
-      <th class="num">①基础 RC</th><th class="num">②Pulse 特别 RC</th><th class="num">③赏世界 RC</th><th class="num">当日应得</th><th class="num">实际到账</th><th class="num">差额</th><th class="num">累计差额</th>
+    $('#tbl-rc').innerHTML = `<thead><tr><th>入账日期</th><th class="num">实际到账</th><th class="num">预估到账</th><th class="num">差额</th><th class="num">累计差额</th>
+      <th class="num">笔数</th><th class="num">消费</th><th class="num">退款</th>
+      <th class="num">①基础 RC</th><th class="num">②Pulse 特别 RC</th><th class="num">③赏世界 RC</th>
       <th class="num">④内地餐饮签账（仅显示）</th><th class="num">⑤迎新 QR（仅显示）</th><th>交易日期</th></tr></thead>
       <tbody>${body}</tbody>
-      <tfoot><tr><td>合计</td><td></td><td class="num">${T.n}</td><td class="num">${money(T.spend)}</td><td class="num">${money(T.ref)}</td>
-        <td class="num">${money(T.b)}</td><td class="num">${money(T.m)}</td><td class="num">${money(T.w)}</td><td class="num">${money(T.day)}</td>
-        <td class="num" id="rc-act"></td><td class="num" id="rc-diff"></td><td></td><td></td><td></td><td></td></tr></tfoot>`;
+      <tfoot><tr><td>合计</td><td class="num" id="rc-act"></td><td class="num">${money(T.day)}</td><td class="num" id="rc-diff"></td><td></td>
+        <td class="num">${T.n}</td><td class="num">${money(T.spend)}</td><td class="num">${money(T.ref)}</td>
+        <td class="num">${money(T.b)}</td><td class="num">${money(T.m)}</td><td class="num">${money(T.w)}</td><td></td><td></td><td></td></tr></tfoot>`;
     updateRcDiffs();
   }
   /** 实际到账：单卡取该卡填写的值；「全部」把各卡填写的值相加（只读） */
@@ -576,11 +578,6 @@
     let v, any = false;
     for (const u of units) if (u.actuals[k] !== undefined && u.actuals[k] !== '') { v = (v || 0) + Number(u.actuals[k]); any = true; }
     return any ? Core.xround(v) : undefined;
-  }
-  function stmtCell(k) {
-    if (opts) return Core.stmtDateOf(k, opts.statementDay);
-    const v = [...new Set(units.map((u) => Core.stmtDateOf(k, u.opts.statementDay)))];
-    return v.join(' / ');
   }
   function updateRcDiffs() {
     let cum = 0, act = 0, exp = 0, any = false;
