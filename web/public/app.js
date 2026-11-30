@@ -684,6 +684,11 @@
     if (old === null) return;
     $('#upd-cur').textContent = old || '旧版本';
     $('#upd-new').textContent = LATEST_SCRIPT;
+    // 主动弹一次：同一个标签页里每个新版本只弹一次，点「稍后」后只留按钮；新开页面会再提示
+    const dlg = $('#dlg-update');
+    if (SS.get('br:upd-shown') === LATEST_SCRIPT || dlg.open || document.querySelector('dialog[open]')) return;
+    SS.set('br:upd-shown', LATEST_SCRIPT);
+    dlg.showModal();
   }
 
   // ---------------- 事件 ----------------
