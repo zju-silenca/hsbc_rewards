@@ -228,6 +228,7 @@ section > .card { margin-bottom: 16px; }
 .tbl .neg { color: var(--credit-ink); }
 .tbl .pos-diff { color: var(--good-ink); }
 .tbl .neg-diff { color: var(--bad-ink); }
+.tbl button.link { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .tbl input.actual { width: 80px; font: inherit; text-align: right; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
 .chip { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 12px; background: var(--surface-2); color: var(--text-2); }
 .chip.QR { background: var(--qr-bg); color: var(--qr-ink); }
