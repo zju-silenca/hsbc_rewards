@@ -659,11 +659,32 @@
     if (e.data.type !== 'br-data') return;
     bridge = true;
     detecting = false;
+    checkScriptVersion(e.data);
     if (e.data.payload && Array.isArray(e.data.payload.txs) && e.data.payload.txs.length) {
       if (data?.source === 'file') return; // 正在看导入的文件时不被覆盖
       setData(e.data.payload, 'script');
     } else if (!data) render();
   });
+
+  // ---------------- 脚本版本 ----------------
+  // 本站提供的脚本版本在构建时写进 <meta name="script-version">；已安装的脚本在 br-data 里带上自己的版本
+  const LATEST_SCRIPT = document.querySelector('meta[name="script-version"]')?.content || '';
+  const verCmp = (a, b) => {
+    const x = a.split('.').map(Number), y = b.split('.').map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+    return 0;
+  };
+  function checkScriptVersion(msg) {
+    if (!/^\d+(\.\d+)*$/.test(LATEST_SCRIPT)) return; // 本地未构建等情况
+    let old;
+    if (!msg.bridge) old = ''; // 4.2.8 及以前的脚本不报版本，一定是旧的
+    else if (/^\d+(\.\d+)*$/.test(msg.version || '')) old = verCmp(msg.version, LATEST_SCRIPT) < 0 ? msg.version : null;
+    else old = null; // 管理器拿不到版本号（没有 GM_info）：无法判断，不提示
+    $('#btn-update').hidden = old === null;
+    if (old === null) return;
+    $('#upd-cur').textContent = old || '旧版本';
+    $('#upd-new').textContent = LATEST_SCRIPT;
+  }
 
   // ---------------- 事件 ----------------
   function bind() {
@@ -782,14 +803,18 @@
     tpl.content.querySelectorAll(`[data-os]:not([data-os="${mobile ? 'mobile' : 'pc'}"])`).forEach((el) => el.remove());
     document.querySelectorAll('[data-help]').forEach((el) => el.replaceChildren(tpl.content.cloneNode(true)));
     addStayLinks();
-    const help = $('#dlg-help');
+    const help = $('#dlg-help'), upd = $('#dlg-update');
     $('#btn-help').onclick = () => help.showModal();
-    help.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => help.close(); });
-    help.addEventListener('click', (e) => {
-      if (e.target !== help) return; // 只处理点在遮罩上的情况
-      const r = help.getBoundingClientRect();
-      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) help.close();
-    });
+    $('#btn-update').onclick = () => upd.showModal();
+    $('#btn-reload').onclick = () => location.reload();
+    for (const d of [help, upd]) {
+      d.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => d.close(); });
+      d.addEventListener('click', (e) => {
+        if (e.target !== d) return; // 只处理点在遮罩上的情况
+        const r = d.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+      });
+    }
     const dlg = $('#dlg-params');
     $('#btn-params').onclick = () => { if (isAll()) return; renderParams(); dlg.showModal(); };
     $('#card-sel').addEventListener('change', (e) => {
