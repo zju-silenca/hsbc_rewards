@@ -14,8 +14,8 @@ const pub = (p) => resolve(root, 'public', p);
 const out = (p) => resolve(root, 'dist', p);
 const scriptVersion = (file) => (readFileSync(file, 'utf8').match(/^\/\/ @version\s+(\S+)/m) || [])[1] || null;
 
-const PROD_HOST = 'hsbc-rewards.pi-app.kdns.fr';
-const DEV_HOST = 'hsbc-rewards-dev.pi-app.kdns.fr';
+const PROD_HOST = 'hfhk.rewards.kdns.fr';
+const DEV_HOST = 'hfhk-dev.rewards.kdns.fr';
 const isDev = process.env.DEPLOY_ENV === 'dev';
 const commit = (process.env.GITHUB_SHA || '').slice(0, 7) || null;
 

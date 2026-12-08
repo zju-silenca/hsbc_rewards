@@ -8,7 +8,7 @@
 ## 功能
 
 - **一键拉取账单**：油猴脚本在汇丰网银页面翻页拉取全部交易，按卡号累计保存在本机的油猴存储里。
-- **返利看板**：<https://hsbc-rewards.pi-app.kdns.fr/>
+- **返利看板**：<https://hfhk.rewards.kdns.fr/>
   - 按卡号分别展示消费和返利。
   - 返利按类型估算：基础奖赏、Pulse 特别奖赏、赏世界、内地餐饮、迎新礼。
   - 还有额度进度、每日消费、消费类型，以及和实际到账 RC 的对账。
@@ -22,10 +22,12 @@
 
 ## 使用
 
+> **域名已迁移**：看板地址改为 <https://hfhk.rewards.kdns.fr/>。4.2.9 及更早的脚本还指向旧域名，收不到自动更新，请按下面第 2 步重新安装一次（会覆盖旧脚本，设置保留）。
+
 1. **安装扩展**
    - 电脑：在浏览器里安装「暴力猴」（Violentmonkey）或 Tampermonkey。打不开 Chrome 扩展商店时，可以改用 Microsoft Edge。
    - 手机：在应用商店安装 Microsoft Edge，再装扩展「暴力猴」；苹果手机用 Stay。
-2. **安装脚本**：打开 <https://hsbc-rewards.pi-app.kdns.fr/hsbc_bill_export.user.js>，按扩展的提示安装。
+2. **安装脚本**：打开 <https://hfhk.rewards.kdns.fr/hsbc_bill_export.user.js>，按扩展的提示安装。
 3. **拉取账单**：登录 [汇丰网银](https://www.hsbc.com.hk/zh-cn/online/dashboard/)，点击信用卡展开详情账单，再点右下角面板的「拉取全部」。
 4. **查看返利**：点面板的「在线查看」打开看板，或点「导出 Excel」。
    - 看板检测不到脚本时（部分手机浏览器），可以在面板点「导出 HAR」，再在看板点「导入文件」。
