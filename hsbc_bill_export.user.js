@@ -1458,7 +1458,9 @@
     if (!state.ui) return;
     const savedTxs = readStore()?.txs || [];
     const meta = mergeCards(readStore()?.cards, state.cards);
-    const cards = [...splitByCard(savedTxs)].map(([c, l]) => `${c}: ${l.length}${meta[c]?.rc !== undefined ? ` · ${meta[c].rc} RC` : ''}`).join('，');
+    const split = splitByCard(savedTxs);
+    for (const c of Object.keys(meta)) if (!split.has(c)) split.set(c, []); // 没有交易的卡也显示卡号和奖赏钱
+    const cards = [...split].map(([c, l]) => `${c}: ${l.length}${meta[c]?.rc !== undefined ? ` · ${meta[c].rc} RC` : ''}`).join('，');
     state.ui.count.textContent = `本次捕获 ${state.txs.length} 条 · 已保存 ${savedTxs.length} 条${cards ? `（${cards}）` : ''}${state.statementDay ? ` · 账单日 ${state.statementDay} 号` : ''}`;
   }
 

@@ -114,7 +114,8 @@
   // ---------------- 计算 ----------------
   function compute() {
     const groups = Core.splitByCard(data.txs);
-    const cards = [...groups.keys()];
+    // 没有交易的卡（比如只收活动奖赏的双币卡港币账户）也列出来，显示卡号和奖赏钱余额
+    const cards = [...groups.keys(), ...Object.keys(data.cards || {}).filter((c) => !groups.has(c))];
     migrate(cards);
     // 同一张双币卡的港币、人民币账户：RC 各入各的账户，签账额度共用（港币按 1:1 计）
     const links = Core.linkedCards(data.cards || {}, cards);
@@ -128,7 +129,7 @@
       if (head && head !== card && built.has(head) && !pr.issue && !data.settings?.issue) {
         c.WELCOME.CARD_ISSUE_DATE = built.get(head).rows.params.values.W_ISSUE;
       }
-      const rs = Core.normalize(groups.get(card), c, o);
+      const rs = Core.normalize(groups.get(card) || [], c, o);
       const def = new Map(rs.map((r) => [r.id, { elig: r.elig, dining: r.dining }]));
       Core.applyOverrides(rs, overrides);
       built.set(card, { card, cfg: c, opts: o, rows: rs, defaults: def, params: pr, actuals: actualsOf(card), link: links[card] || null });
@@ -253,7 +254,7 @@
     $('#btn-params').title = isAll() ? '参数按卡号分别设置，请先选择一张卡' : `修改尾号 ${ui.card} 的参数`;
     const first = rows[0]?.date, last = rows[rows.length - 1]?.date;
     const src = data.source === 'script' ? '油猴脚本' : '导入文件';
-    $('#range').textContent = `${first} ~ ${last} · ${rows.length} 条 · 来自${src}${data.updatedAt ? ` · 更新于 ${new Date(data.updatedAt).toLocaleString('zh-CN', { hour12: false })}` : ''}`;
+    $('#range').textContent = `${rows.length ? `${first} ~ ${last} · ` : ''}${rows.length} 条 · 来自${src}${data.updatedAt ? ` · 更新于 ${new Date(data.updatedAt).toLocaleString('zh-CN', { hour12: false })}` : ''}`;
     renderKpis(); renderComp(); renderProgress(); renderDaily(); renderMonths(); renderCats();
     renderTx(); renderRc();
     if ($('#dlg-params').open) { if (isAll()) $('#dlg-params').close(); else renderParams(); }
@@ -263,7 +264,7 @@
     const sel = $('#card-sel');
     const opt = (v, label) => `<option value="${esc(v)}" ${ui.card === v ? 'selected' : ''}>${esc(label)}</option>`;
     sel.innerHTML = (units.length > 1 ? opt('', `全部 ${units.length} 张卡`) : '')
-      + units.map((u) => opt(u.card, `尾号 ${u.card}${curName(u.card) ? ` · ${curName(u.card)}` : ''} · ${u.rows.length} 笔`)).join('');
+      + units.map((u) => opt(u.card, `尾号 ${u.card}${curName(u.card) ? ` · ${curName(u.card)}` : ''} · ${u.rows.length} 笔${cardInfo(u.card).rc !== undefined ? ` · ${int(cardInfo(u.card).rc)} RC` : ''}`)).join('');
     sel.disabled = units.length < 2;
   }
 
