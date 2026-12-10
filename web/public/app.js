@@ -18,7 +18,7 @@
   };
 
   // ---------------- 状态 ----------------
-  let data = null;          // { txs, statementDay, settings, source }
+  let data = null;          // { txs, statementDay, cards, settings, source }；cards = { 后四位: { product, currency, stmtDay, rc, rcAt } }
   // 参数、实际到账按卡号分别保存：{ 卡号后四位: {...} }
   let paramsAll = LS.get('br:params-card', null);
   let actualsAll = LS.get('br:actual-card', null);
@@ -26,7 +26,7 @@
   // 当前选中的卡（选「全部」时 params/actuals/cfg/opts 为 null）
   let params = null, actuals = null;
   let rows = null, defaults = null, cfg = null, opts = null, sum = null;
-  let units = [];           // 每张卡一份：{ card, cfg, opts, rows, defaults, sum, params, actuals }
+  let units = [];           // 每张卡一份：{ card, cfg, opts, rows, defaults, sum, params, actuals, link }（link = 同一张双币卡的所有卡号）
   let bridge = false;
   let detecting = true; // 启动后的几秒内还在等脚本，先不报「未检测到」
   let showPending = LS.get('br:pending', true);
@@ -96,30 +96,48 @@
     }
   }
 
-  function buildCfg(params) {
+  function buildCfg(params, card) {
     const c = structuredClone(Core.CONFIG);
     // 来自油猴面板的设置（发卡日 / 最红登记日）作为默认值
     const st = data?.settings || {};
     if (st.issue) c.WELCOME.CARD_ISSUE_DATE = st.issue;
     if (st.reg) c.REDHOT.REG_DATE = st.reg;
     for (const f of FIELDS) if (f.set && params[f.k] !== undefined && params[f.k] !== null) f.set(c, params[f.k]);  // 当前卡的参数
-    const sd = Number(params.stmtDay) || data?.statementDay || c.STATEMENT_DAY;
+    // 账单日：手动填写 > 该卡账户详情里的 > 最近一次捕获的（旧数据没有分卡记录）
+    const sd = Number(params.stmtDay) || cardInfo(card).stmtDay || data?.statementDay || c.STATEMENT_DAY;
     return { c, o: { statementDay: sd } };
   }
+  const cardInfo = (card) => data?.cards?.[card] || {};
+  const CUR_NAME = { CNY: '人民币', HKD: '港币' };
+  const curName = (card) => CUR_NAME[cardInfo(card).currency] || cardInfo(card).currency || '';
 
   // ---------------- 计算 ----------------
   function compute() {
     const groups = Core.splitByCard(data.txs);
     const cards = [...groups.keys()];
     migrate(cards);
-    units = cards.map((card) => {
+    // 同一张双币卡的港币、人民币账户：RC 各入各的账户，签账额度共用（港币按 1:1 计）
+    const links = Core.linkedCards(data.cards || {}, cards);
+    // 关联卡的主卡（人民币账户）先算，副卡没填发卡日时沿用主卡的
+    const order = [...cards].sort((a, b) => (links[a] && links[a][0] !== a) - (links[b] && links[b][0] !== b));
+    const built = new Map();
+    for (const card of order) {
       const pr = paramsOf(card);
-      const { c, o } = buildCfg(pr);
+      const { c, o } = buildCfg(pr, card);
+      const head = links[card]?.[0];
+      if (head && head !== card && built.has(head) && !pr.issue && !data.settings?.issue) {
+        c.WELCOME.CARD_ISSUE_DATE = built.get(head).rows.params.values.W_ISSUE;
+      }
       const rs = Core.normalize(groups.get(card), c, o);
       const def = new Map(rs.map((r) => [r.id, { elig: r.elig, dining: r.dining }]));
       Core.applyOverrides(rs, overrides);
-      return { card, cfg: c, opts: o, rows: rs, defaults: def, sum: summarize(rs), params: pr, actuals: actualsOf(card) };
-    });
+      built.set(card, { card, cfg: c, opts: o, rows: rs, defaults: def, params: pr, actuals: actualsOf(card), link: links[card] || null });
+    }
+    units = cards.map((card) => built.get(card));
+    for (const u of units) {
+      const peers = (u.link || []).filter((c) => c !== u.card).map((c) => built.get(c).rows);
+      u.sum = summarize(u.rows, peers, !u.link || u.link[0] === u.card);
+    }
     // 只有一张卡时不提供「全部」
     if (!cards.includes(ui.card) && (ui.card !== '' || cards.length < 2)) ui.card = cards.length > 1 ? '' : cards[0];
     const u = units.find((x) => x.card === ui.card);
@@ -144,7 +162,8 @@
       base: S('base'), spend: S('spend'), mobAmt: S('mobAmt'), mob: S('mob'), worldAmt: S('worldAmt'), world: S('world'),
       rhBonus: S('rhBonus'), refunds: S('refunds'), total: S('total'), instant: S('instant'), later: S('later'), count: S('count'),
       months: [],
-      wel: { reward: W('reward'), potential: W('potential'), reachedN: us.filter((u) => u.sum.wel.reached).length, n: us.length },
+      // 关联卡的迎新只算一次（计在主卡），按主卡数统计
+      wel: { reward: W('reward'), potential: W('potential'), reachedN: us.filter((u) => u.sum.wel.primary && u.sum.wel.reached).length, n: us.filter((u) => u.sum.wel.primary).length },
     };
   }
   /** 「全部」时各卡参数不一定相同：相同就显示，不同显示「各卡不同」 */
@@ -153,40 +172,65 @@
     return v.every((x) => x === v[0]) ? v[0] : '各卡不同';
   }
 
-  function summarize(rs) {
+  /**
+   * 共用额度时本卡占到的部分：同组所有卡的交易按归属日期先后消耗额度（退款为负数，按发生顺序回补）
+   * 没有关联卡时等于 min(本卡合计, 额度)
+   */
+  function shareOf(mine, peers, key, cap, pred) {
+    const all = [mine, ...peers].flatMap((l, i) => l.filter((r) => r[key] && (!pred || pred(r))).map((r) => [r, i === 0]))
+      .sort(([a], [b]) => a.eff.localeCompare(b.eff) || a.date.localeCompare(b.date) || String(a.time).localeCompare(String(b.time)));
+    let cum = 0, got = 0;
+    for (const [r, own] of all) {
+      const before = Math.min(cum, cap);
+      cum += r[key];
+      if (own) got += Math.min(cum, cap) - before;
+    }
+    return got;
+  }
+
+  /**
+   * 汇总一张卡。peers = 同一张双币卡其他账户的交易（额度共用：②③的签账额度、④的每月门槛和上限、⑤的门槛和 QR 次数）；
+   * primary = 迎新奖赏计在这张卡上（关联卡只算一次，计在人民币账户）
+   */
+  function summarize(rs, peers = [], primary = true) {
     const p = rs.params.values;
     const S = (k, pred) => rs.reduce((a, r) => a + (!pred || pred(r) ? r[k] : 0), 0);
+    const G = (k, pred) => S(k, pred) + peers.reduce((a, l) => a + l.reduce((b, r) => b + (!pred || pred(r) ? r[k] : 0), 0), 0);
+    const near = (a, b) => Math.abs(a - b) < 0.005;
     const base = S('baseRC'), spend = S('baseAmt');
-    const mobAmt = S('mobAmt'), mobSum = S('mobRC');
-    const mob = mobAmt <= p.MOB_CAP ? mobSum : Core.xround(p.MOB_CAP * p.MOB_RATE);
-    const worldAmt = S('worldAmt'), worldSum = S('worldRC');
-    const world = Math.min(worldAmt <= p.WORLD_CAP ? worldSum : Core.xround(p.WORLD_CAP * p.WORLD_RATE), p.WORLD_RC_CAP);
+    const mobAmt = S('mobAmt'), mobSum = S('mobRC'), mobUsed = G('mobAmt');
+    const mobIn = shareOf(rs, peers, 'mobAmt', p.MOB_CAP);
+    const mob = near(mobIn, mobAmt) ? mobSum : Core.xround(mobIn * p.MOB_RATE);
+    const worldAmt = S('worldAmt'), worldSum = S('worldRC'), worldUsed = G('worldAmt');
+    const worldIn = shareOf(rs, peers, 'worldAmt', p.WORLD_CAP);
+    const world = Math.min(near(worldIn, worldAmt) ? worldSum : Core.xround(worldIn * p.WORLD_RATE), p.WORLD_RC_CAP);
     const months = [...new Set(rs.map((r) => r.month))].sort().map((m) => {
       const pred = (r) => r.month === m;
-      const rh = S('rhAmt', pred), dining = S('rhDining', pred);
-      const potential = Math.ceil(Math.min(dining * p.RH_RATE, p.RH_CAP) - 1e-9);
+      const rh = G('rhAmt', pred), dining = S('rhDining', pred), diningAll = G('rhDining', pred);
+      const diningIn = shareOf(rs, peers, 'rhDining', p.RH_CAP / p.RH_RATE, pred);
+      const potential = Math.ceil(Math.min(diningIn * p.RH_RATE, p.RH_CAP) - 1e-9);
       const reach = rh >= p.RH_THR;
       return {
-        m, rh, dining, reach, potential, bonus: reach ? potential : 0,
-        gap: Math.max(0, p.RH_THR - rh), toCap: Math.max(0, p.RH_CAP / p.RH_RATE - dining),
+        m, rh, ownRh: S('rhAmt', pred), dining, reach, potential, bonus: reach ? potential : 0,
+        gap: Math.max(0, p.RH_THR - rh), toCap: Math.max(0, p.RH_CAP / p.RH_RATE - diningAll),
         spend: S('baseAmt', pred), rc: S('baseRC', pred) + S('mobRC', pred) + S('worldRC', pred),
       };
     });
     const rhBonus = months.reduce((a, x) => a + x.bonus, 0);
-    const wSpend = S('welAmt'), wCount = S('welQR');
+    const wSpend = G('welAmt'), wCount = G('welQR');
     const wTimes = Math.min(wCount, p.W_QR_MAX);
     const wReached = wSpend >= p.W_THR;
     const invite = p.W_INVITE === '是';
     const wQr = invite ? wTimes * p.W_QR_RC : 0;
-    const welReward = wReached ? p.W_BASE_RC + wQr : 0;
+    const welReward = wReached && primary ? p.W_BASE_RC + wQr : 0;
     const welMax = p.W_BASE_RC + (invite ? p.W_QR_MAX * p.W_QR_RC : 0);
     const wEnd = rs.wEnd;
     const daysLeft = wEnd ? Math.max(0, Core.daysBetween(today(), wEnd) + 1) : 0;
     const refunds = -S('amount', (r) => r.channel === 'RETURN');
     const total = base + mob + world + rhBonus + welReward;
     return {
-      p, base, spend, mobAmt, mob, worldAmt, world, months, rhBonus, refunds, total,
-      wel: { spend: wSpend, count: wCount, times: wTimes, reached: wReached, reward: welReward, end: wEnd, issue: p.W_ISSUE, daysLeft, potential: p.W_BASE_RC + wQr, max: welMax, invite, qr: wQr, pending: S('welAmt', (r) => r.status === '处理中') },
+      p, base, spend, mobAmt, mob, mobUsed, worldAmt, world, worldUsed, months, rhBonus, refunds, total, shared: peers.length > 0,
+      wel: { spend: wSpend, ownSpend: S('welAmt'), count: wCount, times: wTimes, reached: wReached, reward: welReward, primary, end: wEnd, issue: p.W_ISSUE, daysLeft, potential: primary ? p.W_BASE_RC + wQr : 0, max: primary ? welMax : 0, invite, qr: wQr, pending: G('welAmt', (r) => r.status === '处理中') },
       instant: base + mob + world, later: rhBonus + welReward,
       count: rs.filter((r) => !r.isCredit && r.channel !== 'PAYMENT').length,
     };
@@ -219,7 +263,7 @@
     const sel = $('#card-sel');
     const opt = (v, label) => `<option value="${esc(v)}" ${ui.card === v ? 'selected' : ''}>${esc(label)}</option>`;
     sel.innerHTML = (units.length > 1 ? opt('', `全部 ${units.length} 张卡`) : '')
-      + units.map((u) => opt(u.card, `尾号 ${u.card} · ${u.rows.length} 笔`)).join('');
+      + units.map((u) => opt(u.card, `尾号 ${u.card}${curName(u.card) ? ` · ${curName(u.card)}` : ''} · ${u.rows.length} 笔`)).join('');
     sel.disabled = units.length < 2;
   }
 
@@ -249,7 +293,7 @@
       s.all
         ? kpi('迎新礼进度', `${w.reachedN} / ${w.n} 张卡`, `已达标的卡预计 ${int(w.reward)} RC`)
         : kpi('迎新礼进度', w.reached ? '✔ 已达标' : pct(Math.min(1, w.spend / p.W_THR), 0),
-          w.reached ? `预计 ${int(w.reward)} RC` : `还差 ${money(p.W_THR - w.spend)} · 剩 ${w.daysLeft} 天`),
+          w.reached ? (w.primary ? `预计 ${int(w.reward)} RC` : `奖赏计在尾号 ${esc(unitOf(ui.card).link[0])}`) : `还差 ${money(p.W_THR - w.spend)} · 剩 ${w.daysLeft} 天${s.shared ? ' · 含关联卡' : ''}`),
     ].join('');
   }
 
@@ -263,7 +307,7 @@
       { c: 4, n: '④ 内地餐饮', d: `当月内地消费满 ${P((q) => int(q.RH_THR))}`, r: P((q) => pct(q.RH_RATE, 1)), v: s.rhBonus, later: true },
       s.all
         ? { c: 5, n: '⑤ 迎新礼', d: `${w.reachedN} / ${w.n} 张卡已达标`, r: P((q) => int(q.W_BASE_RC)), v: w.reward, later: true }
-        : { c: 5, n: '⑤ 迎新礼', d: w.reached ? `满门槛 ${int(p.W_BASE_RC)}${w.invite ? ` + QR ${w.times} 笔` : ''}` : `满 ${int(p.W_THR)} 后可得 ${int(w.potential)}`, r: w.invite ? `${int(p.W_BASE_RC)}+${p.W_QR_RC}/笔` : int(p.W_BASE_RC), v: w.reward, later: true },
+        : { c: 5, n: '⑤ 迎新礼', d: !w.primary ? `与尾号 ${esc(unitOf(ui.card).link[0])} 共用，奖赏计在该卡` : w.reached ? `满门槛 ${int(p.W_BASE_RC)}${w.invite ? ` + QR ${w.times} 笔` : ''}` : `满 ${int(p.W_THR)} 后可得 ${int(w.potential)}`, r: w.invite ? `${int(p.W_BASE_RC)}+${p.W_QR_RC}/笔` : int(p.W_BASE_RC), v: w.reward, later: true },
     ];
     const shown = items.filter((x) => showPending || !x.later);
     const total = shown.reduce((a, x) => a + x.v, 0);
@@ -323,22 +367,25 @@
     const cur = s.months[s.months.length - 1];
     const dots = Array.from({ length: p.W_QR_MAX }, (_, i) => `<i class="${i < w.times ? 'on' : ''}"></i>`).join('');
     const estIssue = !(u.params.issue || data.settings?.issue);
+    // 关联卡：已用额度是同一张双币卡所有账户的合计，RC 是本账户的
+    const others = (u.link || []).filter((c) => c !== u.card);
+    const shared = others.length ? ` · 与尾号 ${others.map(esc).join('、')} 共用额度` : '';
     const items = [
-      { t: '② Pulse 特别奖赏', sub: `${p.MOB_START} ~ ${p.MOB_END}`, used: s.mobAmt, cap: p.MOB_CAP, rc: s.mob, rcCap: Core.xround(p.MOB_CAP * p.MOB_RATE), done: s.mobAmt >= p.MOB_CAP },
-      { t: '③ 赏世界', sub: p.WORLD_REG ? `登记日 ${p.WORLD_REG}` : `${p.WORLD_START} ~ ${p.WORLD_END}`, used: s.worldAmt, cap: p.WORLD_CAP, rc: s.world, rcCap: p.WORLD_RC_CAP, done: s.worldAmt >= p.WORLD_CAP },
+      { t: '② Pulse 特别奖赏', sub: `${p.MOB_START} ~ ${p.MOB_END}${shared}`, used: s.mobUsed, cap: p.MOB_CAP, rc: s.mob, rcCap: Core.xround(p.MOB_CAP * p.MOB_RATE), done: s.mobUsed >= p.MOB_CAP },
+      { t: '③ 赏世界', sub: `${p.WORLD_REG ? `登记日 ${p.WORLD_REG}` : `${p.WORLD_START} ~ ${p.WORLD_END}`}${shared}`, used: s.worldUsed, cap: p.WORLD_CAP, rc: s.world, rcCap: p.WORLD_RC_CAP, done: s.worldUsed >= p.WORLD_CAP },
     ];
     if (cur) {
       items.push({
-        t: '④ 内地餐饮', sub: `${cur.m} · 内地消费门槛`, used: cur.rh, cap: p.RH_THR, rc: cur.bonus, rcCap: p.RH_CAP, done: cur.reach,
+        t: '④ 内地餐饮', sub: `${cur.m} · 内地消费门槛${shared}`, used: cur.rh, cap: p.RH_THR, rc: cur.bonus, rcCap: p.RH_CAP, done: cur.reach,
         status: cur.reach ? '<span class="pill ok">✔ 已达标</span>' : `<span class="pill no">✘ 还差 ${money(cur.gap)}</span>`,
         extra: `<div class="pg-f"><span>本月餐饮 ${money(cur.dining)}${cur.reach ? '' : `，达标后可得 ${cur.potential}`}</span><span>${cur.toCap > 0 ? `餐饮再刷 ${money(cur.toCap)} 封顶` : '已封顶'}</span></div>`,
       });
     }
     items.push({
-      t: '⑤ 迎新礼', sub: `${w.issue || '?'} ~ ${w.end || '?'} · 剩 ${w.daysLeft} 天${estIssue ? '（发卡日为估算）' : ''}`,
+      t: '⑤ 迎新礼', sub: `${w.issue || '?'} ~ ${w.end || '?'} · 剩 ${w.daysLeft} 天${estIssue ? '（发卡日为估算）' : ''}${shared}`,
       used: w.spend, cap: p.W_THR, rc: w.reward, rcCap: w.max, done: w.reached,
       status: w.reached ? '<span class="pill ok">✔ 已达标</span>' : `<span class="pill no">✘ 还差 ${money(p.W_THR - w.spend)}</span>`,
-      extra: `<div class="pg-f"><span>${w.invite ? `QR ≥ ${p.W_QR_MIN}：${w.count} 笔，计 ${w.times}/${p.W_QR_MAX} 次` : '未填写邀请码，无 QR 每笔奖赏'}</span><span>${w.reached ? '' : `达标后可得 ${int(w.potential)}`}</span></div>${w.invite ? `<div class="dots" aria-hidden="true">${dots}</div>` : ''}`,
+      extra: `<div class="pg-f"><span>${w.invite ? `QR ≥ ${p.W_QR_MIN}：${w.count} 笔，计 ${w.times}/${p.W_QR_MAX} 次` : '未填写邀请码，无 QR 每笔奖赏'}</span><span>${!w.primary ? `奖赏计在尾号 ${esc(u.link[0])}` : w.reached ? '' : `达标后可得 ${int(w.potential)}`}</span></div>${w.invite ? `<div class="dots" aria-hidden="true">${dots}</div>` : ''}`,
     });
     return items.map(progress).join('');
   }
@@ -355,7 +402,7 @@
         <div class="row"><span class="m">${x.m}</span>${x.reach ? `<span class="pill ok">✔ 已达标 · 餐饮返利 ${x.bonus}</span>` : `<span class="pill no">✘ 未达标 · 还差 ${money(x.gap)}</span>`}</div>
         <div class="bar ${x.reach ? 'done' : ''}"><i data-w="${frac * 100}"></i></div>
         <div class="kv">
-          <span>内地签账 <b>${money(x.rh)}</b> / ${int(p.RH_THR)}</span>
+          <span>内地签账 <b>${money(x.rh)}</b> / ${int(p.RH_THR)}${u.sum.shared ? `（本账户 ${money(x.ownRh)}）` : ''}</span>
           <span>合资格餐饮 <b>${money(x.dining)}</b></span>
           <span>${x.reach ? '餐饮返利' : '达标后可得'} <b>${x.potential}</b> / ${p.RH_CAP}</span>
           <span>${x.toCap > 0 ? `餐饮再刷 <b>${money(x.toCap)}</b> 封顶` : '<b>已封顶</b>'}</span>
@@ -567,6 +614,7 @@
         <td class="num muted">${o.din ? money(o.din) : ''}</td><td class="num muted">${o.wq || ''}</td>
         <td class="small muted">${[...new Set(l.map((r) => md(r.date)))].join(', ')}</td></tr>`;
     }).join('');
+    renderRcBalance();
     $('#tbl-rc').innerHTML = `<thead><tr><th>入账日期</th><th class="num">实际到账</th><th class="num">预估到账</th><th class="num">差额</th><th class="num">累计差额</th>
       <th class="num">笔数</th><th class="num">消费</th><th class="num">退款</th>
       <th class="num">①基础 RC</th><th class="num">②Pulse 特别 RC</th><th class="num">③赏世界 RC</th>
@@ -577,6 +625,18 @@
         <td class="num">${money(T.b)}</td><td class="num">${money(T.m)}</td><td class="num">${money(T.w)}</td><td></td><td></td><td></td></tr></tfoot>`;
     updateRcDiffs();
   }
+  /** 账户奖赏钱余额（脚本从网银的账户详情里捕获，整数；含已兑换、迎新等，仅供参考） */
+  function renderRcBalance() {
+    const list = (isAll() ? units.map((u) => u.card) : [ui.card]).filter((c) => cardInfo(c).rc !== undefined);
+    const el = $('#rc-bal');
+    el.hidden = !list.length;
+    el.innerHTML = list.map((c) => {
+      const i = cardInfo(c);
+      const at = i.rcAt ? new Date(i.rcAt).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+      return `<span>${isAll() || list.length > 1 ? `尾号 ${esc(c)} ` : ''}账户奖赏钱余额 <b>${int(i.rc)}</b> RC${at ? `<small class="muted">（${esc(at)} 读取）</small>` : ''}</span>`;
+    }).join(' · ') + ' <small class="muted">余额是网银显示的整数，已扣除兑换使用的部分。</small>';
+  }
+
   /** 实际到账：单卡取该卡填写的值；「全部」把各卡填写的值相加（只读） */
   function actOf(k) {
     if (actuals) return actuals[k];
@@ -628,6 +688,7 @@
     data = {
       txs,
       statementDay: payload.statementDay || null,
+      cards: payload.cards || {},
       settings: payload.settings || {},
       updatedAt: payload.updatedAt || payload.exportedAt || null,
       source,
@@ -641,9 +702,9 @@
     let payload;
     const j = JSON.parse(text);
     if (j?.log?.entries) {
-      const { txs, statementDay } = Core.parseHar(text);
-      const bill = j.log._bill || {}; // 脚本「导出 HAR」附带的账单日和参数
-      payload = { txs, statementDay: bill.statementDay || statementDay, settings: bill.settings || {} };
+      const { txs, statementDay, cards } = Core.parseHar(text);
+      const bill = j.log._bill || {}; // 脚本「导出 HAR」附带的账单日、卡信息和参数
+      payload = { txs, statementDay: bill.statementDay || statementDay, cards: Core.mergeCards(bill.cards, cards), settings: bill.settings || {} };
     } else if (Array.isArray(j)) payload = { txs: j };
     else if (Array.isArray(j?.txs)) payload = j;
     else if (Array.isArray(j?.transactions)) payload = { txs: j.transactions };

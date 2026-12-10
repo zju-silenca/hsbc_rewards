@@ -2,7 +2,7 @@
 // @name         HSBC 信用卡账单导出 + Pulse 返利计算
 // @namespace    hsbc-bill-export
 // @license      MIT
-// @version      4.3.0
+// @version      4.4.0
 // @description  在汇丰网银页面捕获/拉取信用卡交易记录，累计保存并在在线看板查看，一键导出 Excel（全公式：基础奖赏0.4%、Pulse特别奖赏2%、赏世界2%、内地餐饮3%、迎新礼、按入账日对账）
 // @match        https://www.hsbc.com.hk/*
 // @run-at       document-start
@@ -497,7 +497,8 @@
   }
 
   /**
-   * 累计保存：按卡号分别处理，新数据覆盖的日期范围内以新数据为准（处理中→已入账不会重复），更早的旧数据保留
+   * 累计保存：按卡号分别处理。新数据覆盖的日期范围内以新数据为准（处理中→已入账不会重复），更早的旧数据保留。
+   * 范围的第一天可能只拉到了一部分（增量拉取在中途停下），这一天保留旧的已入账交易，只去掉旧的处理中交易
    */
   function mergeStore(stored, fresh) {
     const card = cardOf;
@@ -506,27 +507,133 @@
       const c = card(t), d = t.transactionDate || '';
       if (d && (!minDate.has(c) || d < minDate.get(c))) minDate.set(c, d);
     }
-    const kept = stored.filter((t) => !minDate.has(card(t)) || (t.transactionDate || '') < minDate.get(card(t)));
+    const kept = stored.filter((t) => {
+      const m = minDate.get(card(t)), d = t.transactionDate || '';
+      return !m || d < m || (d === m && t.transactionStatus !== 'PENDING');
+    });
     return dedupe(kept.concat(fresh)).sort((a, b) => (b.transactionDate || '').localeCompare(a.transactionDate || ''));
   }
 
-  /** 从 HAR 文本中提取交易与账单日 */
+  /**
+   * 增量拉取的停止点：已保存的（该卡）已入账交易里最新的入账日，以及这一天的交易（按精简后的内容比对）。
+   * 拉到一笔已入账、入账日等于这一天、内容和已保存的一致的交易，就说明再往后都已经保存过了
+   */
+  function syncPoint(stored, c4) {
+    const posted = stored.filter((t) => cardOf(t) === c4 && t.transactionStatus !== 'PENDING' && t.transactionPostingDate);
+    if (!posted.length) return null;
+    const last = posted.reduce((m, t) => (t.transactionPostingDate > m ? t.transactionPostingDate : m), '');
+    return { last, keys: new Set(posted.filter((t) => t.transactionPostingDate === last).map((t) => txKey(slimTx(t)))) };
+  }
+  function reachedSync(txs, point) {
+    return !!point && txs.some((t) => t.transactionStatus !== 'PENDING' && t.transactionPostingDate === point.last && point.keys.has(txKey(slimTx(t))));
+  }
+  // 分页按交易日从新到旧排列；晚入账的交易（交易日早、入账日晚）会排在接上点之后，所以接上后再往前多看几天
+  const SYNC_LOOKBACK_DAYS = 7;
+
+  // ============================================================
+  // 信用卡账户：网银首页的账户列表（卡号 ↔ 产品、币种）+ 账户详情（账单日、奖赏钱余额）
+  // ============================================================
+  const TX_RE = /\/v2\/transactions\?/;
+  const ACCT_RE = /\/accounts\/credit-cards\//;
+  const DOMESTIC_RE = /\/accounts\/domestic(?:[?#]|$)/;
+  // 双币卡的港币、人民币账户是两个卡号、两个产品代码（productCode 前 3 位，不受网页语言影响）。
+  // 同一分组、币种不同的卡视为同一张双币卡：RC 各自入各自的账户，但签账额度共用（港币按 1:1 计）
+  const CARD_GROUPS = { '3DG': 'PULSE', '3DH': 'PULSE' };
+
+  /** 账户列表 → cards { 后四位: { product, currency, cat } } 与 ids { 加密账号: 后四位 }（加密账号只在内存里用，不保存） */
+  function parseAccountList(data) {
+    const cards = {}, ids = {};
+    for (const a of data?.accountList || []) {
+      const ai = a.accountIdentifier || {};
+      if (ai.normalisedProductCategoryCode !== 'CC') continue;
+      const c4 = String(a.accountDisplay || '').replace(/\D/g, '').slice(-4);
+      if (!c4) continue;
+      cards[c4] = { product: String(ai.productCode || '').slice(0, 3).trim(), currency: a.ledgerBalance?.currency || '', cat: ai.productCategoryCode || '' };
+      if (ai.accountNumber) ids[ai.accountNumber] = c4;
+    }
+    return { cards, ids };
+  }
+  /** 账户详情 → { stmtDay, rc }（rc = 奖赏钱余额，整数） */
+  function parseAccountDetail(data) {
+    const d = data?.creditCardAccountDetail;
+    if (!d) return null;
+    const sd = d.lastStatementCycle?.statementDate;
+    const rc = d.hsbcRewardPoints?.amount;
+    return { stmtDay: sd ? Number(sd.slice(8, 10)) : null, rc: rc === null || rc === undefined || rc === '' || isNaN(rc) ? null : Number(rc) };
+  }
+  /** 账户详情网址（…/credit-cards/CRDTR-<加密账号>）对应的卡：先按加密账号找，找不到再按账户类别唯一匹配 */
+  function cardOfDetail(url, ids, cards) {
+    const m = String(url).split(/[?#]/)[0].match(/\/credit-cards\/(?:([A-Z]{4,6})-)?([^/]+)$/);
+    if (!m) return null;
+    let id = m[2];
+    try { id = decodeURIComponent(id); } catch (e) { /* ignore */ }
+    if (ids[id]) return ids[id];
+    const hit = m[1] ? Object.keys(cards).filter((c) => cards[c].cat === m[1]) : [];
+    return hit.length === 1 ? hit[0] : null;
+  }
+  /** 账户详情写入 cards；返回对应卡的后四位，找不到返回 null */
+  function applyAccountDetail(cards, url, data, ids, at) {
+    const det = parseAccountDetail(data);
+    const c = det && cardOfDetail(url, ids, cards);
+    if (!c) return null;
+    const o = { ...cards[c] };
+    if (det.stmtDay) o.stmtDay = det.stmtDay;
+    if (det.rc !== null) { o.rc = det.rc; o.rcAt = at || new Date().toISOString(); }
+    cards[c] = o;
+    return c;
+  }
+  /** 合并两份 cards（按卡逐字段覆盖） */
+  function mergeCards(a = {}, b = {}) {
+    const out = { ...a };
+    for (const [c, v] of Object.entries(b || {})) out[c] = { ...out[c], ...v };
+    return out;
+  }
+  /**
+   * 关联卡：同一分组、币种各不相同的卡 → { 后四位: [同组所有后四位（人民币账户在前）] }
+   * 同组同币种有多张（比如两张独立的 Pulse 卡）时无法判断谁和谁是一张，不关联
+   */
+  function linkedCards(cards = {}, present) {
+    const groups = new Map();
+    for (const [c, v] of Object.entries(cards)) {
+      const g = CARD_GROUPS[v.product];
+      if (!g || (present && !present.includes(c))) continue;
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(c);
+    }
+    const out = {};
+    for (const list of groups.values()) {
+      const cur = list.map((c) => cards[c].currency);
+      if (list.length < 2 || new Set(cur).size !== list.length) continue;
+      list.sort((a, b) => (cards[b].currency === 'CNY') - (cards[a].currency === 'CNY') || a.localeCompare(b));
+      for (const c of list) out[c] = list;
+    }
+    return out;
+  }
+
+  /** 从 HAR 文本中提取交易、账单日、卡信息（账户列表 + 账户详情） */
   function parseHar(text) {
     const har = JSON.parse(text);
-    let txs = [], statementDay = null;
+    let txs = [], statementDay = null, cards = {}, ids = {};
+    const details = [];
     for (const e of har.log?.entries || []) {
       const url = e.request?.url || '';
       const c = e.response?.content;
       if (!c?.text) continue;
-      const isTx = /\/v2\/transactions\?/.test(url), isAcct = /\/accounts\/credit-cards\//.test(url);
-      if (!isTx && !isAcct) continue;
-      const raw = c.encoding === 'base64' ? new TextDecoder().decode(Uint8Array.from(atob(c.text), (ch) => ch.charCodeAt(0))) : c.text;
-      const d = JSON.parse(raw);
+      const isTx = TX_RE.test(url), isAcct = ACCT_RE.test(url), isList = DOMESTIC_RE.test(url);
+      if (!isTx && !isAcct && !isList) continue;
+      let d;
+      try {
+        const raw = c.encoding === 'base64' ? new TextDecoder().decode(Uint8Array.from(atob(c.text), (ch) => ch.charCodeAt(0))) : c.text;
+        d = JSON.parse(raw);
+      } catch (err) { continue; }
       if (isTx && Array.isArray(d.transactions)) txs = txs.concat(d.transactions);
+      if (isList) { const r = parseAccountList(d); cards = mergeCards(cards, r.cards); Object.assign(ids, r.ids); }
       const sd = d?.creditCardAccountDetail?.lastStatementCycle?.statementDate;
       if (isAcct && sd) statementDay = Number(sd.slice(8, 10));
+      if (isAcct) details.push([url, d, e.startedDateTime]);
     }
-    return { txs: dedupe(txs), statementDay };
+    for (const [url, d, at] of details) applyAccountDetail(cards, url, d, ids, at);
+    return { txs: dedupe(txs), statementDay, cards };
   }
 
   // ============================================================
@@ -1060,6 +1167,7 @@
   const Core = {
     CONFIG, MCC_NAMES, mccName, detectChannel, normalize, computeModel, applyOverrides, buildWorkbook, quickSummary,
     slimTx, parseHar, dedupe, mergeStore, cardOf, splitByCard, xround, stmtDateOf, addDays, daysBetween, ymd,
+    CARD_GROUPS, parseAccountList, parseAccountDetail, applyAccountDetail, mergeCards, linkedCards, syncPoint, reachedSync,
   };
 
   // ============================================================
@@ -1115,9 +1223,8 @@
   // 汇丰页面：拦截网页请求，捕获交易数据
   // ============================================================
   const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window; // 页面真实 window
-  const TX_RE = /\/v2\/transactions\?/;
-  const ACCT_RE = /\/accounts\/credit-cards\//;
-  const state = { txs: [], templates: new Map(), statementDay: null, ui: null, saveTimer: null };
+  // cards：本次捕获的卡信息；ids：加密账号 → 后四位（只在内存）；pendingDetails：账户列表到达前收到的账户详情
+  const state = { txs: [], templates: new Map(), statementDay: null, ui: null, saveTimer: null, cards: {}, ids: {}, pendingDetails: [] };
 
   function ingestJSON(url, data) {
     try {
@@ -1125,24 +1232,42 @@
         state.txs = dedupe(state.txs.concat(data.transactions));
         scheduleSave();
         updateUI();
+      } else if (DOMESTIC_RE.test(url) && Array.isArray(data?.accountList)) {
+        const { cards, ids } = parseAccountList(data);
+        state.cards = mergeCards(state.cards, cards);
+        Object.assign(state.ids, ids);
+        for (const [u, d, at] of state.pendingDetails.splice(0)) ingestDetail(u, d, at);
+        scheduleSave();
+        updateUI();
       } else if (ACCT_RE.test(url) && data?.creditCardAccountDetail) {
         const sd = data.creditCardAccountDetail.lastStatementCycle?.statementDate;
-        if (sd) { state.statementDay = Number(sd.slice(8, 10)); scheduleSave(); }
+        if (sd) state.statementDay = Number(sd.slice(8, 10));
+        ingestDetail(url, data, new Date().toISOString());
+        scheduleSave();
         updateUI();
       }
     } catch (e) { console.warn('[账单导出] 解析失败', e); }
   }
 
+  /** 账户详情 → 该卡的账单日、奖赏钱余额；账户列表还没到时先暂存 */
+  function ingestDetail(url, data, at) {
+    const known = mergeCards(readStore()?.cards, state.cards); // 卡的类别可能来自之前保存的账户列表
+    const c = applyAccountDetail(known, url, data, state.ids, at);
+    if (c) state.cards[c] = known[c];
+    else state.pendingDetails.push([url, data, at]);
+  }
+
   // ---- 累计保存到油猴存储（看板读取）----
   function saveNow() {
     clearTimeout(state.saveTimer);
-    if (!state.txs.length && !state.statementDay) return readStore();
+    if (!state.txs.length && !state.statementDay && !Object.keys(state.cards).length) return readStore();
     const old = readStore() || {};
     const txs = mergeStore(old.txs || [], state.txs.map(slimTx));
     const store = {
       v: 1,
       updatedAt: new Date().toISOString(),
       statementDay: state.statementDay || old.statementDay || CONFIG.STATEMENT_DAY,
+      cards: mergeCards(old.cards, state.cards), // { 后四位: { product, currency, cat, stmtDay, rc, rcAt } }
       txs,
     };
     GM_setValue(STORE_KEY, store);
@@ -1179,7 +1304,7 @@
   };
   XP.send = function (...args) {
     const url = this.__hbUrl || '';
-    if (TX_RE.test(url) || ACCT_RE.test(url)) {
+    if (TX_RE.test(url) || ACCT_RE.test(url) || DOMESTIC_RE.test(url)) {
       rememberTemplate(url, this.__hbHeaders || {});
       this.addEventListener('load', () => {
         try {
@@ -1197,7 +1322,7 @@
   W.fetch = async function (input, init) {
     const url = typeof input === 'string' ? input : (input?.url || String(input || ''));
     const res = await origFetch(input, init);
-    if (TX_RE.test(url) || ACCT_RE.test(url)) {
+    if (TX_RE.test(url) || ACCT_RE.test(url) || DOMESTIC_RE.test(url)) {
       try {
         const h = {};
         const hs = init?.headers || (input && typeof input === 'object' && input.headers ? input.headers : null);
@@ -1210,14 +1335,18 @@
   };
 
   // ---- 主动翻页拉取 ----
-  async function fetchAll() {
+  /**
+   * 主动翻页拉取。默认增量：拉到已保存的最新入账日、且内容一致的交易就停（见 syncPoint）；full = true 时拉完所有页
+   */
+  async function fetchAll(full = false) {
     if (!state.templates.size) {
-      alert('请点击页面信用卡展开详情账单后再拉取全部账单。');
+      alert('请点击页面信用卡展开详情账单后再拉取。');
       return;
     }
-    let pages = 0;
+    const stored = full ? [] : (readStore()?.txs || []);
+    let pages = 0, stopped = 0;
     for (const [, tpl] of state.templates) {
-      let next = null;
+      let next = null, point, until = null;
       for (let i = 0; i < 200; i++) {
         const u = new URL(tpl.url);
         if (next) u.searchParams.set('nextPageIndex', next);
@@ -1229,13 +1358,18 @@
         state.txs = dedupe(state.txs.concat(data.transactions));
         pages++;
         updateUI();
+        // 每个模板对应一张卡：第一页拿到卡号后确定停止点
+        if (point === undefined && data.transactions.length) point = syncPoint(stored, cardOf(data.transactions[0]));
+        if (!until && reachedSync(data.transactions, point)) until = addDays(point.last, -SYNC_LOOKBACK_DAYS);
+        const oldest = data.transactions.reduce((m, t) => (t.transactionDate && t.transactionDate < m ? t.transactionDate : m), '9999');
+        if (until && oldest < until) { stopped++; break; }
         const p = data.pagination || {};
         if (p.moreRecord !== 'Y' || !p.nextPageIndex) break;
         next = p.nextPageIndex;
       }
     }
     saveNow();
-    setStatus(`拉取完成：${pages} 页，本次 ${state.txs.length} 条`);
+    setStatus(`${full ? '全量' : '增量'}拉取完成：${pages} 页，本次 ${state.txs.length} 条${stopped ? '（已接上之前保存的账单）' : ''}`);
   }
 
   // ---- 导出 HAR：看板检测不到脚本时（如部分手机浏览器），手动导出再在看板「导入文件」----
@@ -1243,7 +1377,7 @@
   // 旧版看板的 parseHar 也能直接读；参数（发卡日、登记日）另放在 log._bill，新版看板会一并读取
   function exportHar() {
     const store = saveNow();
-    if (!store?.txs?.length) { alert('还没有交易数据。请先点击页面信用卡展开详情账单，再点「拉取全部」。'); return; }
+    if (!store?.txs?.length) { alert('还没有交易数据。请先点击页面信用卡展开详情账单，再点「拉取更新」。'); return; }
     if (!confirm('导出的文件包含卡号尾号、交易明细等账单隐私数据，请妥善保管，不要发给他人或上传到公开的地方。\n\n继续导出？')) return;
     const now = new Date();
     const day = store.statementDay || CONFIG.STATEMENT_DAY;
@@ -1266,7 +1400,7 @@
           }),
           entry('https://www.hsbc.com.hk/bill-export/v2/transactions?all=1', { transactions: store.txs }),
         ],
-        _bill: { statementDay: day, settings: loadSettings(), updatedAt: store.updatedAt },
+        _bill: { statementDay: day, settings: loadSettings(), updatedAt: store.updatedAt, cards: store.cards || {} },
       },
     };
     const blob = new Blob([JSON.stringify(har)], { type: 'application/json' });
@@ -1281,16 +1415,18 @@
   async function exportExcel() {
     const store = saveNow();
     const txs = store?.txs?.length ? store.txs : state.txs;
-    if (!txs.length) { alert('还没有交易数据。请先点击页面信用卡展开详情账单，再点「拉取全部」。'); return; }
+    if (!txs.length) { alert('还没有交易数据。请先点击页面信用卡展开详情账单，再点「拉取更新」。'); return; }
     if (typeof ExcelJS === 'undefined') { alert('ExcelJS 未加载（检查油猴 @require 是否被拦截）'); return; }
     const st = loadSettings();
     const day = state.statementDay || store?.statementDay || CONFIG.STATEMENT_DAY;
-    const opts = { statementDay: day, cardIssueDate: st.issue || '', redhotRegDate: st.reg || '' };
+    const cards = mergeCards(store?.cards, state.cards);
     const d = new Date();
     const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
     // 每个卡号单独一个文件：卡号不同额度不同，不能混在一起算
     const done = [];
     for (const [card, list] of splitByCard(txs)) {
+      // 每张卡用自己的账单日（双币卡的港币、人民币账户账单日可能不同）
+      const opts = { statementDay: cards[card]?.stmtDay || day, cardIssueDate: st.issue || '', redhotRegDate: st.reg || '' };
       const rows = normalize(list, CONFIG, opts);
       const wb = await buildWorkbook(ExcelJS, rows, CONFIG, opts);
       const buf = await wb.xlsx.writeBuffer();
@@ -1309,7 +1445,7 @@
   // ---- 打开在线看板（数据由看板页上的同一个脚本从油猴存储读取，不经过网址和服务器）----
   function openViewer() {
     const store = saveNow();
-    if (!store?.txs?.length) { alert('还没有交易数据。请先点击页面信用卡展开详情账单，再点「拉取全部」。'); return; }
+    if (!store?.txs?.length) { alert('还没有交易数据。请先点击页面信用卡展开详情账单，再点「拉取更新」。'); return; }
     window.open(CONFIG.VIEWER_URL, '_blank', 'noopener,noreferrer');
     setStatus(`已打开在线看板（累计 ${store.txs.length} 条）`);
   }
@@ -1321,7 +1457,8 @@
   function updateUI() {
     if (!state.ui) return;
     const savedTxs = readStore()?.txs || [];
-    const cards = [...splitByCard(savedTxs)].map(([c, l]) => `${c}: ${l.length}`).join('，');
+    const meta = mergeCards(readStore()?.cards, state.cards);
+    const cards = [...splitByCard(savedTxs)].map(([c, l]) => `${c}: ${l.length}${meta[c]?.rc !== undefined ? ` · ${meta[c].rc} RC` : ''}`).join('，');
     state.ui.count.textContent = `本次捕获 ${state.txs.length} 条 · 已保存 ${savedTxs.length} 条${cards ? `（${cards}）` : ''}${state.statementDay ? ` · 账单日 ${state.statementDay} 号` : ''}`;
   }
 
@@ -1339,7 +1476,8 @@
         <label style="display:flex;justify-content:space-between;margin:2px 0">发卡日 <input type="date" data-issue style="width:130px"></label>
         <label style="display:flex;justify-content:space-between;margin:2px 0">最红登记日 <input type="date" data-reg style="width:130px"></label>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
-          <button data-fetch>拉取全部</button>
+          <button data-fetch title="只拉新账单：拉到已保存的最新入账日就停">拉取更新</button>
+          <button data-full title="从头拉取所有页">全量拉取</button>
           <button data-view style="background:#db0011;color:#fff;border:0;border-radius:4px;padding:2px 8px">在线查看</button>
           <button data-export>导出 Excel</button>
           <button data-har>导出 HAR</button>
@@ -1356,7 +1494,9 @@
     q('[data-issue]').onchange = persist;
     q('[data-reg]').onchange = persist;
     q('[data-x]').onclick = () => { const b = q('[data-body]'); b.style.display = b.style.display === 'none' ? '' : 'none'; };
-    q('[data-fetch]').onclick = () => fetchAll().catch((e) => { setStatus('拉取失败：' + e.message); alert('主动拉取失败：' + e.message + '\n可在网页上手动点「显示更多」翻页，脚本会自动捕获。'); });
+    const pull = (full) => fetchAll(full).catch((e) => { setStatus('拉取失败：' + e.message); alert('主动拉取失败：' + e.message + '\n可在网页上手动点「显示更多」翻页，脚本会自动捕获。'); });
+    q('[data-fetch]').onclick = () => pull(false);
+    q('[data-full]').onclick = () => pull(true);
     q('[data-export]').onclick = () => exportExcel().catch((e) => { console.error(e); alert('导出失败：' + e.message); });
     q('[data-view]').onclick = () => { try { openViewer(); } catch (e) { console.error(e); alert('打开在线看板失败：' + e.message); } };
     q('[data-har]').onclick = () => { try { exportHar(); } catch (e) { console.error(e); alert('导出 HAR 失败：' + e.message); } };
