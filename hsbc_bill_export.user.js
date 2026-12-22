@@ -6,15 +6,16 @@
 // @description  在汇丰网银页面捕获/拉取信用卡交易记录，累计保存并在在线看板查看，一键导出 Excel（全公式：基础奖赏0.4%、Pulse特别奖赏2%、赏世界2%、内地餐饮3%、迎新礼、按入账日对账）
 // @match        https://www.hsbc.com.hk/*
 // @run-at       document-start
-// @match        https://hfhk.rewards.kdns.fr/*
+// @match        https://zju-silenca.github.io/hsbc_rewards/*
+// @exclude      https://zju-silenca.github.io/hsbc_rewards/dev/*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
 // @grant        GM_addValueChangeListener
 // @grant        unsafeWindow
 // @require      https://cdn.jsdmirror.com/npm/exceljs@4.4.0/dist/exceljs.min.js
-// @downloadURL  https://hfhk.rewards.kdns.fr/hsbc_bill_export.user.js
-// @updateURL    https://hfhk.rewards.kdns.fr/hsbc_bill_export.user.js
+// @downloadURL  https://zju-silenca.github.io/hsbc_rewards/hsbc_bill_export.user.js
+// @updateURL    https://zju-silenca.github.io/hsbc_rewards/hsbc_bill_export.user.js
 // ==/UserScript==
 
 /* eslint-disable no-console */
@@ -93,8 +94,9 @@
 
     // 在线看板：脚本同时运行在看板页面，从油猴存储读取账单交给页面（不经过网址和服务器）
     // 改地址时同步修改顶部的 @match
-    VIEWER_URL: 'https://hfhk.rewards.kdns.fr/',
-    VIEWER_ORIGINS: ['https://hfhk.rewards.kdns.fr', 'http://localhost:8787'],
+    // 看板在 GitHub Pages 的子路径下，开发测试站是其下的 dev/（同一个源），所以按网址前缀判断，并排除 dev/
+    VIEWER_URL: 'https://zju-silenca.github.io/hsbc_rewards/',
+    VIEWER_LOCAL: ['http://localhost:8787/'], // 本地预览（npm run dev）
   };
 
   // ============================================================
@@ -1179,7 +1181,8 @@
   const HAS_GM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
   const HERE = typeof location !== 'undefined' ? location : null;
   const IS_HSBC = !!HERE && /(^|\.)hsbc\.com\.hk$/.test(HERE.hostname);
-  const IS_VIEWER = !!HERE && CONFIG.VIEWER_ORIGINS.includes(HERE.origin);
+  const IS_VIEWER = !!HERE && [CONFIG.VIEWER_URL, ...CONFIG.VIEWER_LOCAL].some((u) => HERE.href.startsWith(u))
+    && !HERE.href.startsWith(`${CONFIG.VIEWER_URL}dev/`);
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (typeof window !== 'undefined' && !window.HSBCBillCore) window.HSBCBillCore = Core;
   // 看板网页用 <script src="core.js" data-bill-core> 加载时只当计算库用

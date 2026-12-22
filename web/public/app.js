@@ -6,15 +6,17 @@
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
   // ---------------- 本机存储（只放便利性设置，失败不影响使用） ----------------
+  // 开发测试站（…/dev/）和正式站同源，存储键加前缀分开，测试时不会改到正式站的参数和实际到账
+  const NS = document.querySelector('meta[name="site-env"]')?.content === 'dev' ? 'dev:' : '';
   const LS = {
-    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } },
-    del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
+    get(k, d) { try { const v = localStorage.getItem(NS + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch (e) { /* ignore */ } },
+    del(k) { try { localStorage.removeItem(NS + k); } catch (e) { /* ignore */ } },
   };
   const SS = {
-    get(k) { try { const v = sessionStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } },
-    set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 超出配额就不缓存 */ } },
-    del(k) { try { sessionStorage.removeItem(k); } catch (e) { /* ignore */ } },
+    get(k) { try { const v = sessionStorage.getItem(NS + k); return v ? JSON.parse(v) : null; } catch (e) { return null; } },
+    set(k, v) { try { sessionStorage.setItem(NS + k, JSON.stringify(v)); } catch (e) { /* 超出配额就不缓存 */ } },
+    del(k) { try { sessionStorage.removeItem(NS + k); } catch (e) { /* ignore */ } },
   };
 
   // ---------------- 状态 ----------------
@@ -954,7 +956,7 @@
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     if (!ios) return;
     const url = new URL('hsbc_bill_export.user.js', location.href).href;
-    document.querySelectorAll('a[href$=".user.js"]').forEach((a) => {
+    document.querySelectorAll('a.script-install').forEach((a) => {
       const s = document.createElement('a');
       s.href = `stay://x-callback-url/install?scriptURL=${encodeURIComponent(url)}`;
       s.className = a.className;

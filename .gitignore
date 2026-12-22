@@ -7,7 +7,6 @@
 
 # 依赖与本地状态
 node_modules/
-.wrangler/
 
 # 构建产物（web/scripts/build.mjs 生成）
 web/dist/

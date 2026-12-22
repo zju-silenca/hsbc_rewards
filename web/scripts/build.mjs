@@ -1,9 +1,11 @@
-// 构建 dist/（Cloudflare 静态资源目录）：
+// 构建 dist/（部署到 GitHub Pages 的静态文件）：
 //  - public/ 下的手写文件 + 派生文件（计算核心、ExcelJS、可安装的油猴脚本、version.json）
 //  - CSS/JS 改名为带内容哈希的 assets/<名>.<哈希>.<扩展名>，HTML 里的引用同步替换；
-//    这些文件长期缓存（见 _headers），HTML 每次协商（304），切换页面不再重新请求 CSS/JS
+//    文件名变了浏览器就会取新文件（GitHub Pages 统一缓存 10 分钟，HTML 最多晚 10 分钟更新）
 //  - 环境变量 SCRIPT_SRC 可指定供下载的油猴脚本（CI 用它取最新的 script-v* 标签）
 //  - DEPLOY_ENV=dev 构建开发测试站：供下载的脚本改成独立的「dev」脚本（见 devScript）
+//  - SCRIPT_REF：供下载的脚本所在的 git 标签（script-v*）。正式站的「安装脚本」按钮指向 GitHub 上这个标签的文件：
+//    github.com/…/raw/… 在暴力猴的白名单里，点击后直接弹出安装页，关掉也不会再弹一次（github.io 不在白名单）
 import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, resolve } from 'node:path';
@@ -14,18 +16,20 @@ const pub = (p) => resolve(root, 'public', p);
 const out = (p) => resolve(root, 'dist', p);
 const scriptVersion = (file) => (readFileSync(file, 'utf8').match(/^\/\/ @version\s+(\S+)/m) || [])[1] || null;
 
-const PROD_HOST = 'hfhk.rewards.kdns.fr';
-const DEV_HOST = 'hfhk-dev.rewards.kdns.fr';
+// 看板地址（GitHub Pages）：正式站在仓库路径下，开发测试站在其下的 dev/
+const REPO = 'zju-silenca/hsbc_rewards';
+const PROD_BASE = 'https://zju-silenca.github.io/hsbc_rewards/';
+const DEV_BASE = `${PROD_BASE}dev/`;
 const isDev = process.env.DEPLOY_ENV === 'dev';
 const commit = (process.env.GITHUB_SHA || '').slice(0, 7) || null;
 
-// 开发测试站提供的脚本：换成 dev 域名、独立的名字和命名空间（油猴里与正式版并存、存储分开），
+// 开发测试站提供的脚本：换成 dev 地址、独立的名字和命名空间（油猴里与正式版并存、存储分开），
 // 版本号加上构建时间，每次部署 dev 后油猴都能检测到更新
 function devScript(src) {
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 12);
-  if (!src.includes(PROD_HOST)) throw new Error(`脚本里没有找到正式域名 ${PROD_HOST}，无法生成 dev 脚本`);
+  if (!src.includes(PROD_BASE)) throw new Error(`脚本里没有找到正式站地址 ${PROD_BASE}，无法生成 dev 脚本`);
   return src
-    .split(PROD_HOST).join(DEV_HOST)
+    .split(PROD_BASE).join(DEV_BASE)
     .replace(/^(\/\/ @name\s+.+)$/m, '$1 (dev)')
     .replace(/^(\/\/ @namespace\s+\S+)$/m, '$1-dev')
     .replace(/^(\/\/ @version\s+\S+)$/m, `$1.${stamp}`)
@@ -60,18 +64,31 @@ const servedScript = isDev ? devScript(readFileSync(distSrc, 'utf8')) : readFile
 const servedVersion = (servedScript.match(/^\/\/ @version\s+(\S+)/m) || [])[1];
 if (!servedVersion) throw new Error('供下载的脚本里没有 @version');
 
+// 「安装脚本」按钮：正式站用 GitHub 上该标签的文件（暴力猴白名单），否则用本站的副本
+const scriptRef = process.env.SCRIPT_REF || '';
+const installUrl = !isDev && /^script-v[\d.]+$/.test(scriptRef)
+  ? `https://github.com/${REPO}/raw/${scriptRef}/hsbc_bill_export.user.js`
+  : 'hsbc_bill_export.user.js';
+
 // 2. HTML：替换引用，并检查没有遗漏的本地 CSS/JS 引用
 for (const f of readdirSync(pub(''))) {
   if (!f.endsWith('.html')) continue;
-  const html = readFileSync(pub(f), 'utf8').split('%SCRIPT_VERSION%').join(servedVersion).replace(/(\s(?:src|href)=")([^"]+)(")/g, (m, a, ref, b) => (map[ref] ? a + map[ref] + b : m));
+  const html = readFileSync(pub(f), 'utf8')
+    .split('%SCRIPT_VERSION%').join(servedVersion)
+    .split('%SITE_ENV%').join(isDev ? 'dev' : 'prod')
+    .split('%INSTALL_URL%').join(installUrl)
+    .split('%ROBOTS%').join(isDev ? 'noindex, nofollow' : 'index, follow')
+    // 安装按钮本身就指向本站副本时，不需要「备用地址」
+    .replace(/<!--alt-->([\s\S]*?)<!--\/alt-->/g, (m, x) => (installUrl.includes('://') ? x : ''))
+    .replace(/(\s(?:src|href)=")([^"]+)(")/g, (m, a, ref, b) => (map[ref] ? a + map[ref] + b : m));
   const left = [...html.matchAll(/\s(?:src|href)="([^":]+\.(?:css|js))"/g)].map((x) => x[1]).filter((r) => !r.startsWith('assets/') && !r.endsWith('.user.js'));
   if (left.length) throw new Error(`${f} 引用了未打包的文件：${left.join(', ')}`);
   writeFileSync(out(f), html);
 }
 
-// 3. 其他文件原样复制
-// 开发测试站不让搜索引擎收录
-writeFileSync(out('_headers'), readFileSync(pub('_headers'), 'utf8') + (isDev ? '\n/*\n  X-Robots-Tag: noindex\n' : ''));
+// 3. 其他文件
+// GitHub Pages 不能设置响应头：CSP、referrer、robots 写在 HTML 的 <meta> 里
+writeFileSync(out('.nojekyll'), '');
 // 以 .user.js 结尾提供，油猴会识别并弹出安装/更新页（固定地址，不能加哈希）
 writeFileSync(out('hsbc_bill_export.user.js'), servedScript);
 
