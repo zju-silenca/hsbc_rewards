@@ -2,7 +2,7 @@
 
 本仓库包含两部分：
 - 一个油猴脚本：在汇丰香港网银页面抓取信用卡交易，计算奖赏，并导出全公式 Excel。
-- 一个纯前端的返利看板网站，托管在 GitHub Pages 上：正式站 `https://zju-silenca.github.io/hsbc_rewards/`，开发测试站在其下的 `dev/`。
+- 一个纯前端的返利看板网站，托管在 GitHub Pages 上，绑定自定义域名：正式站 `https://hfhk.rewards.kdns.fr/`，开发测试站在其下的 `dev/`。`zju-silenca.github.io/hsbc_rewards/` 会自动跳转到自定义域名。
 
 修改代码或发版前请读完本文。
 
@@ -75,13 +75,13 @@ web/
   - 旧脚本没有这个字段，看板要能在没有它时正常工作（账单日退回 `statementDay`，不关联卡）。
 - 双币卡：港币、人民币账户是两个卡号，按 `CARD_GROUPS`（productCode 前 3 位，不受网页语言影响）配对。RC 各算各的账户；②③的签账额度、④的每月门槛和上限、⑤的门槛和 QR 次数两个账户共用（港币按 1:1 计），迎新奖赏只计在人民币账户上。
 - 拉取默认是增量的：拉到「已入账、入账日等于已保存的最新入账日、内容一致」的交易后，再往前多看 7 天交易日就停（分页按交易日排序，晚入账的交易会排在后面）。`mergeStore` 对新数据最早那一天只去掉旧的处理中交易，保留旧的已入账交易。
-- 看板地址（`https://zju-silenca.github.io/hsbc_rewards/`）出现在脚本的这些地方，改地址时一起改：
+- 看板地址（`https://hfhk.rewards.kdns.fr/`）出现在脚本的这些地方，改地址时一起改：
   - `@match`、`@exclude`（排除开发测试站 `dev/`）
   - `@downloadURL`、`@updateURL`：油猴从这里检查和下载更新
   - `CONFIG.VIEWER_URL`：脚本按网址前缀判断是否在看板页，并排除 `dev/`
 
   另外 `scripts/build.mjs` 里的 `PROD_BASE` 要同步：生成 dev 脚本时把它替换成 `DEV_BASE`。
-- 正式站和开发测试站同源（都是 `zju-silenca.github.io`），本机存储是共用的。`app.js` 在开发测试站给 localStorage / sessionStorage 的键加了 `dev:` 前缀，新增存储时要走 `LS` / `SS`，不要直接用 `localStorage`。
+- 正式站和开发测试站同源（都是 `hfhk.rewards.kdns.fr`），本机存储是共用的。`app.js` 在开发测试站给 localStorage / sessionStorage 的键加了 `dev:` 前缀，新增存储时要走 `LS` / `SS`，不要直接用 `localStorage`。
 - 「安装 / 更新脚本」按钮在正式站指向 `github.com/<仓库>/raw/script-vX.Y.Z/hsbc_bill_export.user.js`（构建时由 `SCRIPT_REF` 决定）。这个地址在暴力猴的白名单里，点击后直接弹出安装页，关闭后不会再弹一次；`github.io` 不在白名单里。按钮旁边保留了本站副本作为备用地址（GitHub 打不开时用）。
 
 ### 缓存
@@ -102,7 +102,7 @@ npm run dev        # build + 本地静态服务器，访问 http://localhost:878
 
 - **看板**：拖入 `.har` 或交易 JSON 即可看到数据，不需要油猴。
 - **看板和脚本联调**：在浏览器里安装 `http://localhost:8787/hsbc_bill_export.user.js`，并临时给脚本加上 `@match http://localhost:8787/*`。`CONFIG.VIEWER_LOCAL` 里已经包含 localhost。
-- **开发测试站**：`https://zju-silenca.github.io/hsbc_rewards/dev/`。`dev` 分支比 `main` 新，放还没发布的改动。push 到 `dev` 后 CI 重新部署整个 Pages 站点：正式站部分仍取最新的标签，不受影响；`dev/` 取这次提交。合入 `main` 不会触发部署。
+- **开发测试站**：`https://hfhk.rewards.kdns.fr/dev/`。`dev` 分支比 `main` 新，放还没发布的改动。push 到 `dev` 后 CI 重新部署整个 Pages 站点：正式站部分仍取最新的标签，不受影响；`dev/` 取这次提交。合入 `main` 不会触发部署。
   - 在这里安装的是独立的 dev 脚本：名字带「(dev)」，命名空间不同，油猴里和正式版并存、存储分开；版本号后面带构建时间，每次部署后都能检查到更新。
   - dev 脚本同样运行在汇丰网银上，面板标题是「账单导出 dev」。和正式版同时启用会出现两个面板，测试时可以先停用正式版。
   - 开发测试站带 `<meta name="robots" content="noindex">`。线上 `dev/version.json` 里的 `commit` 是部署的提交。
@@ -141,5 +141,5 @@ npm run dev        # build + 本地静态服务器，访问 http://localhost:878
 ### 注意
 - **计算规则改了，两边通常都要发版**：看板的计算核心跟着网站版本走，只发脚本版本的话，看板还在用旧算法。
 - **油猴只在 `@version` 变大时提示更新**。改了脚本就一定要调大版本号。
-- **Pages 设置**：仓库 Settings → Pages 的来源是 GitHub Actions。`github-pages` 环境的部署规则允许 `dev`、`main` 分支和 `web-v*`、`script-v*` 标签（Release 事件在标签上运行），新增触发分支或标签格式时要同步。
+- **Pages 设置**：仓库 Settings → Pages 的来源是 GitHub Actions，Custom domain 是 `hfhk.rewards.kdns.fr`（DNS 在 kdns.fr 的提供商处：`hfhk.rewards.kdns.fr CNAME zju-silenca.github.io`）。用 Actions 部署时不需要 `CNAME` 文件。`github-pages` 环境的部署规则允许 `dev`、`main` 分支和 `web-v*`、`script-v*` 标签（Release 事件在标签上运行），新增触发分支或标签格式时要同步。
 - **手动重新部署**：在 Actions 页面点 Run workflow，两边都会取各自最新的标签。

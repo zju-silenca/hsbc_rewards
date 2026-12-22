@@ -16,9 +16,9 @@ const pub = (p) => resolve(root, 'public', p);
 const out = (p) => resolve(root, 'dist', p);
 const scriptVersion = (file) => (readFileSync(file, 'utf8').match(/^\/\/ @version\s+(\S+)/m) || [])[1] || null;
 
-// 看板地址（GitHub Pages）：正式站在仓库路径下，开发测试站在其下的 dev/
+// 看板地址（GitHub Pages 自定义域名，zju-silenca.github.io/hsbc_rewards/ 会自动跳转过来）：开发测试站在其下的 dev/
 const REPO = 'zju-silenca/hsbc_rewards';
-const PROD_BASE = 'https://zju-silenca.github.io/hsbc_rewards/';
+const PROD_BASE = 'https://hfhk.rewards.kdns.fr/';
 const DEV_BASE = `${PROD_BASE}dev/`;
 const isDev = process.env.DEPLOY_ENV === 'dev';
 const commit = (process.env.GITHUB_SHA || '').slice(0, 7) || null;

@@ -1,6 +1,6 @@
 # 部署到 GitHub Pages：
-#   正式站  https://zju-silenca.github.io/hsbc_rewards/      网站取最新的 web-v* 标签，供安装/更新的油猴脚本取最新的 script-v* 标签
-#   开发站  https://zju-silenca.github.io/hsbc_rewards/dev/  dev 分支最新提交（网站和独立的 dev 脚本）
+#   正式站  https://hfhk.rewards.kdns.fr/      网站取最新的 web-v* 标签，供安装/更新的油猴脚本取最新的 script-v* 标签
+#   开发站  https://hfhk.rewards.kdns.fr/dev/  dev 分支最新提交（网站和独立的 dev 脚本）
 # Pages 每次部署的是整个站点，所以每次都把两部分一起构建。
 # 触发：发布 Release（web-v* / script-v*，取这次的标签）、push 到 dev、在 Actions 页面手动运行。
 name: Deploy to GitHub Pages
