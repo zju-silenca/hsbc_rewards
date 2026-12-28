@@ -95,6 +95,10 @@
     // 在线看板：脚本同时运行在看板页面，从油猴存储读取账单交给页面（不经过网址和服务器）
     // 改地址时同步修改顶部的 @match
     // 看板托管在 GitHub Pages（自定义域名），开发测试站是其下的 dev/（同一个源），所以按网址前缀判断，并排除 dev/
+    // 主动拉取：单页超时、每次重试前的等待、两页之间的间隔（毫秒）
+    FETCH_TIMEOUT_MS: 30000,
+    FETCH_RETRY_MS: [1000, 3000, 8000],
+    FETCH_GAP_MS: 300,
     VIEWER_URL: 'https://hfhk.rewards.kdns.fr/',
     VIEWER_LOCAL: ['http://localhost:8787/'], // 本地预览（npm run dev）
   };
@@ -520,10 +524,9 @@
    * 增量拉取的停止点：已保存的（该卡）已入账交易里最新的入账日，以及这一天的交易（按精简后的内容比对）。
    * 拉到一笔已入账、入账日等于这一天、内容和已保存的一致的交易，就说明再往后都已经保存过了
    */
-  function syncPoint(stored, c4) {
+  function syncPoint(stored, c4, last) {
+    if (!last) return null;
     const posted = stored.filter((t) => cardOf(t) === c4 && t.transactionStatus !== 'PENDING' && t.transactionPostingDate);
-    if (!posted.length) return null;
-    const last = posted.reduce((m, t) => (t.transactionPostingDate > m ? t.transactionPostingDate : m), '');
     return { last, keys: new Set(posted.filter((t) => t.transactionPostingDate === last).map((t) => txKey(slimTx(t)))) };
   }
   function reachedSync(txs, point) {
@@ -532,10 +535,50 @@
   // 分页按交易日从新到旧排列；晚入账的交易（交易日早、入账日晚）会排在接上点之后，所以接上后再往前多看几天
   const SYNC_LOOKBACK_DAYS = 7;
 
+  /**
+   * 合并两份账单（导入的文件、油猴脚本里的），各自都可能有缺口，所以已入账的取并集。
+   * 不用流水号认同一笔（不保证每次登录都一样）；两份里各有几笔完全相同的，按多的一份算。
+   * 处理中的交易入账后内容会变：旧的一份只保留新的一份没覆盖到的日期
+   */
+  function mergeBills(a, b) {
+    if (!a || !b) return a || b || null;
+    const [old, cur] = String(a.updatedAt || '') > String(b.updatedAt || '') ? [b, a] : [a, b];
+    const key = (t) => {
+      const time = t.realTimeTransactionDetails?.transactionTime, auth = t.authorizationCode;
+      return [cardOf(t), t.transactionDate, time, auth, Number(t.transactionAmount?.amount), t.transactionCreditDebitCode,
+        time || auth ? '' : (t.transactionDescriptions || []).join('|')].join('#');
+    };
+    const left = new Map(), minDate = new Map();
+    for (const t of cur.txs) {
+      const k = key(t), c = cardOf(t), d = t.transactionDate || '';
+      left.set(k, (left.get(k) || 0) + 1);
+      if (d && (!minDate.has(c) || d < minDate.get(c))) minDate.set(c, d);
+    }
+    const extra = old.txs.filter((t) => {
+      const k = key(t), n = left.get(k) || 0, m = minDate.get(cardOf(t));
+      if (n) { left.set(k, n - 1); return false; }
+      return t.transactionStatus !== 'PENDING' || !m || (t.transactionDate || '') < m;
+    });
+    return {
+      txs: cur.txs.concat(extra).sort((x, y) => (y.transactionDate || '').localeCompare(x.transactionDate || '')),
+      statementDay: cur.statementDay || old.statementDay || null,
+      cards: mergeCards(old.cards, cur.cards),
+      settings: { ...old.settings, ...cur.settings },
+      updatedAt: cur.updatedAt || old.updatedAt || null,
+    };
+  }
+
   // ============================================================
   // 信用卡账户：网银首页的账户列表（卡号 ↔ 产品、币种）+ 账户详情（账单日、奖赏钱余额）
   // ============================================================
   const TX_RE = /\/v2\/transactions\?/;
+  // 网银「搜索 / 筛选交易」用的也是这个接口，带这些参数的结果不是完整账单
+  const TX_FILTERS = ['keyword', 'txnSearch', 'transactionStartDate', 'transactionEndDate', 'transactionPostingStartDate',
+    'amount', 'transactionAmount', 'maximumTransactionAmount', 'amountCurrencyCode', 'transactionType', 'transactionReferenceNumber', 'debitCreditIndicator'];
+  const isFilteredTx = (url) => {
+    const q = new URLSearchParams(String(url).split('?')[1] || '');
+    return TX_FILTERS.some((k) => q.has(k));
+  };
   const ACCT_RE = /\/accounts\/credit-cards\//;
   const DOMESTIC_RE = /\/accounts\/domestic(?:[?#]|$)/;
   // 双币卡的港币、人民币账户是两个卡号、两个产品代码（productCode 前 3 位，不受网页语言影响）。
@@ -628,7 +671,7 @@
         const raw = c.encoding === 'base64' ? new TextDecoder().decode(Uint8Array.from(atob(c.text), (ch) => ch.charCodeAt(0))) : c.text;
         d = JSON.parse(raw);
       } catch (err) { continue; }
-      if (isTx && Array.isArray(d.transactions)) txs = txs.concat(d.transactions);
+      if (isTx && Array.isArray(d.transactions) && !isFilteredTx(url)) txs = txs.concat(d.transactions);
       if (isList) { const r = parseAccountList(d); cards = mergeCards(cards, r.cards); Object.assign(ids, r.ids); }
       const sd = d?.creditCardAccountDetail?.lastStatementCycle?.statementDate;
       if (isAcct && sd) statementDay = Number(sd.slice(8, 10));
@@ -1169,7 +1212,7 @@
   const Core = {
     CONFIG, MCC_NAMES, mccName, detectChannel, normalize, computeModel, applyOverrides, buildWorkbook, quickSummary,
     slimTx, parseHar, dedupe, mergeStore, cardOf, splitByCard, xround, stmtDateOf, addDays, daysBetween, ymd,
-    CARD_GROUPS, parseAccountList, parseAccountDetail, applyAccountDetail, mergeCards, linkedCards, syncPoint, reachedSync,
+    CARD_GROUPS, parseAccountList, parseAccountDetail, applyAccountDetail, mergeCards, linkedCards, syncPoint, reachedSync, mergeBills, isFilteredTx,
   };
 
   // ============================================================
@@ -1227,11 +1270,13 @@
   // ============================================================
   const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window; // 页面真实 window
   // cards：本次捕获的卡信息；ids：加密账号 → 后四位（只在内存）；pendingDetails：账户列表到达前收到的账户详情
-  const state = { txs: [], templates: new Map(), statementDay: null, ui: null, saveTimer: null, cards: {}, ids: {}, pendingDetails: [] };
+  const state = { txs: [], templates: new Map(), statementDay: null, ui: null, saveTimer: null, cards: {}, ids: {}, pendingDetails: [], fetching: false };
 
   function ingestJSON(url, data) {
     try {
       if (TX_RE.test(url) && data && Array.isArray(data.transactions)) {
+        // 筛选结果中间有缺口，存进去会让 mergeStore 误删同一时间段里的其他交易
+        if (isFilteredTx(url)) return;
         state.txs = dedupe(state.txs.concat(data.transactions));
         scheduleSave();
         updateUI();
@@ -1261,7 +1306,8 @@
   }
 
   // ---- 累计保存到油猴存储（看板读取）----
-  function saveNow() {
+  /** synced：{ 后四位: 最新入账日 }，刚完整拉取过的卡 */
+  function saveNow(synced = {}) {
     clearTimeout(state.saveTimer);
     if (!state.txs.length && !state.statementDay && !Object.keys(state.cards).length) return readStore();
     const old = readStore() || {};
@@ -1271,6 +1317,7 @@
       updatedAt: new Date().toISOString(),
       statementDay: state.statementDay || old.statementDay || CONFIG.STATEMENT_DAY,
       cards: mergeCards(old.cards, state.cards), // { 后四位: { product, currency, cat, stmtDay, rc, rcAt } }
+      synced: { ...old.synced, ...synced }, // 每张卡上次完整拉取到的最新入账日，增量拉取以此为停止点
       txs,
     };
     GM_setValue(STORE_KEY, store);
@@ -1279,7 +1326,7 @@
   }
   function scheduleSave() {
     clearTimeout(state.saveTimer);
-    state.saveTimer = setTimeout(saveNow, 800);
+    state.saveTimer = setTimeout(() => saveNow(), 800);
   }
 
   function rememberTemplate(url, headers) {
@@ -1288,7 +1335,9 @@
       const u = new URL(url, location.href);
       const id = u.searchParams.get('identifier');
       if (!id) return;
-      u.searchParams.delete('nextPageIndex');
+      const filtered = isFilteredTx(u.search);
+      if (filtered && state.templates.has(id)) return;
+      for (const k of ['nextPageIndex', ...TX_FILTERS]) u.searchParams.delete(k);
       state.templates.set(id, { url: u.toString(), headers: { ...headers } });
     } catch (e) { /* ignore */ }
   }
@@ -1338,41 +1387,87 @@
   };
 
   // ---- 主动翻页拉取 ----
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** 拉一页：超时或临时错误（断网、限流、5xx）自动重试；登录失效等 4xx 直接报错 */
+  async function fetchPage(url, headers, label) {
+    for (let n = 0; ; n++) {
+      const ctl = new W.AbortController();
+      const timer = setTimeout(() => ctl.abort(), CONFIG.FETCH_TIMEOUT_MS);
+      let err, retry = true;
+      try {
+        const res = await origFetch(url, { headers, credentials: 'include', signal: ctl.signal });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.transactions)) return data;
+          err = new Error('返回数据格式异常');
+        } else {
+          retry = res.status === 408 || res.status === 429 || res.status >= 500;
+          err = new Error(`HTTP ${res.status}${res.status === 401 || res.status === 403 ? '，登录可能已失效，请重新登录网银' : ''}`);
+        }
+      } catch (e) {
+        err = ctl.signal.aborted ? new Error('请求超时') : new Error(`网络错误：${e?.message || e}`);
+      } finally { clearTimeout(timer); }
+      if (!retry || n >= CONFIG.FETCH_RETRY_MS.length) throw err;
+      setStatus(`${label}失败（${err.message}），第 ${n + 1} 次重试…`);
+      await sleep(CONFIG.FETCH_RETRY_MS[n]);
+    }
+  }
+
   /**
-   * 主动翻页拉取。默认增量：拉到已保存的最新入账日、且内容一致的交易就停（见 syncPoint）；full = true 时拉完所有页
+   * 主动翻页拉取。默认增量：接上「上次完整拉取」的位置就停（见 syncPoint），该卡没有完整拉取过时拉完所有页；
+   * full = true 时总是拉完所有页。一张卡失败不影响其他卡，已拉到的部分照样保存，但不记为完整拉取
    */
   async function fetchAll(full = false) {
+    if (state.fetching) return;
     if (!state.templates.size) {
       alert('请点击页面信用卡展开详情账单后再拉取。');
       return;
     }
-    const stored = full ? [] : (readStore()?.txs || []);
-    let pages = 0, stopped = 0;
-    for (const [, tpl] of state.templates) {
-      let next = null, point, until = null;
-      for (let i = 0; i < 200; i++) {
-        const u = new URL(tpl.url);
-        if (next) u.searchParams.set('nextPageIndex', next);
-        setStatus(`正在拉取第 ${i + 1} 页…`);
-        const res = await origFetch(u.toString(), { headers: tpl.headers, credentials: 'include' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        if (!Array.isArray(data.transactions)) throw new Error('返回数据格式异常：' + JSON.stringify(data).slice(0, 200));
-        state.txs = dedupe(state.txs.concat(data.transactions));
-        pages++;
-        updateUI();
-        // 每个模板对应一张卡：第一页拿到卡号后确定停止点
-        if (point === undefined && data.transactions.length) point = syncPoint(stored, cardOf(data.transactions[0]));
-        if (!until && reachedSync(data.transactions, point)) until = addDays(point.last, -SYNC_LOOKBACK_DAYS);
-        const oldest = data.transactions.reduce((m, t) => (t.transactionDate && t.transactionDate < m ? t.transactionDate : m), '9999');
-        if (until && oldest < until) { stopped++; break; }
-        const p = data.pagination || {};
-        if (p.moreRecord !== 'Y' || !p.nextPageIndex) break;
-        next = p.nextPageIndex;
+    state.fetching = true;
+    try {
+      const store = readStore() || {};
+      const done = {}, errors = [], got = new Set();
+      let pages = 0, stopped = 0;
+      for (const [id, tpl] of state.templates) {
+        let card = state.ids[id] || null, next = null, point, until = null, last = '';
+        const seen = new Set();
+        try {
+          for (;;) {
+            const u = new URL(tpl.url);
+            if (next) u.searchParams.set('nextPageIndex', next);
+            const label = `${card ? `尾号 ${card} ` : ''}第 ${seen.size + 1} 页`;
+            setStatus(`正在拉取${label}…`);
+            const data = await fetchPage(u.toString(), tpl.headers, label);
+            const txs = data.transactions;
+            state.txs = dedupe(state.txs.concat(txs));
+            pages++;
+            updateUI();
+            if (txs.length) card = cardOf(txs[0]);
+            // 第一页拿到卡号后确定停止点
+            if (point === undefined && card) point = full ? null : syncPoint(store.txs || [], card, store.synced?.[card]);
+            for (const t of txs) if (t.transactionStatus !== 'PENDING' && t.transactionPostingDate > last) last = t.transactionPostingDate;
+            if (!until && reachedSync(txs, point)) until = addDays(point.last, -SYNC_LOOKBACK_DAYS);
+            const oldest = txs.reduce((m, t) => (t.transactionDate && t.transactionDate < m ? t.transactionDate : m), '9999');
+            if (until && oldest < until) { stopped++; break; }
+            const p = data.pagination || {};
+            if (p.moreRecord !== 'Y') break;
+            if (!p.nextPageIndex || seen.has(p.nextPageIndex)) throw new Error('网银没有给出下一页的位置');
+            next = p.nextPageIndex;
+            seen.add(next);
+            await sleep(CONFIG.FETCH_GAP_MS);
+          }
+          if (card) { got.add(card); if (last) done[card] = last; }
+        } catch (e) {
+          if (card) got.add(card);
+          errors.push(`${card ? `尾号 ${card}` : '信用卡'}：第 ${seen.size + 1} 页${e.message}`);
+        }
       }
-    }
-    saveNow();
-    setStatus(`${full ? '全量' : '增量'}拉取完成：${pages} 页，本次 ${state.txs.length} 条${stopped ? '（已接上之前保存的账单）' : ''}`);
+      saveNow(done);
+      const missed = Object.keys(state.cards).filter((c) => !got.has(c));
+      const hint = missed.length ? `；尾号 ${missed.join('、')} 未拉取，请在网页上点开该卡后再拉一次` : '';
+      if (errors.length) throw new Error(`${errors.join('；')}（已保存拉到的 ${pages} 页，账单不完整）${hint}`);
+      setStatus(`${full ? '全量' : '增量'}拉取完成：${pages} 页，本次 ${state.txs.length} 条${stopped ? '（已接上之前保存的账单）' : ''}${hint}`);
+    } finally { state.fetching = false; }
   }
 
   // ---- 导出 HAR：看板检测不到脚本时（如部分手机浏览器），手动导出再在看板「导入文件」----

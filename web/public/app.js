@@ -246,6 +246,7 @@
     $('#dash').hidden = !has;
     $('#btn-export').disabled = !has;
     $('#btn-clear').disabled = !has;
+    $('#btn-clear').textContent = parts.file ? '移除导入' : '清除数据';
     $('#btn-params').disabled = !has;
     $('#card-sel').hidden = !has;
     $('#btn-help').hidden = !has;
@@ -255,7 +256,7 @@
     $('#btn-params').disabled = isAll();
     $('#btn-params').title = isAll() ? '参数按卡号分别设置，请先选择一张卡' : `修改尾号 ${ui.card} 的参数`;
     const first = rows[0]?.date, last = rows[rows.length - 1]?.date;
-    const src = data.source === 'script' ? '油猴脚本' : '导入文件';
+    const src = { script: '油猴脚本', file: '导入文件', both: '油猴脚本 + 导入文件' }[data.source];
     $('#range').textContent = `${rows.length ? `${first} ~ ${last} · ` : ''}${rows.length} 条 · 来自${src}${data.updatedAt ? ` · 更新于 ${new Date(data.updatedAt).toLocaleString('zh-CN', { hour12: false })}` : ''}`;
     renderKpis(); renderComp(); renderProgress(); renderDaily(); renderMonths(); renderCats();
     renderTx(); renderRc();
@@ -686,18 +687,27 @@
   }
 
   // ---------------- 数据载入 ----------------
+  // 油猴脚本的账单和导入的文件分开存，显示时合并；导入的只留在当前标签页
+  const parts = { script: null, file: null };
   function setData(payload, source) {
-    const txs = (payload?.txs || []).map((t) => Core.slimTx(t));
-    data = {
-      txs,
+    const part = {
+      txs: (payload?.txs || []).map((t) => Core.slimTx(t)),
       statementDay: payload.statementDay || null,
       cards: payload.cards || {},
       settings: payload.settings || {},
       updatedAt: payload.updatedAt || payload.exportedAt || null,
-      source,
     };
-    if (source === 'file') SS.set('br:data', data);
+    parts[source] = source === 'file' ? Core.mergeBills(parts.file, part) : part;
+    if (source === 'file') SS.set('br:data', { ...parts.file, source: 'file' });
+    combineParts();
     render();
+  }
+  function combineParts() {
+    const { script, file } = parts;
+    data = Core.mergeBills(file, script);
+    if (!data) return;
+    // 参数以油猴里的为准（文件里的是导出时的旧值）
+    data = { ...data, settings: { ...file?.settings, ...script?.settings }, source: script && file ? 'both' : file ? 'file' : 'script' };
   }
 
   async function importFile(file) {
@@ -707,13 +717,15 @@
     if (j?.log?.entries) {
       const { txs, statementDay, cards } = Core.parseHar(text);
       const bill = j.log._bill || {}; // 脚本「导出 HAR」附带的账单日、卡信息和参数
-      payload = { txs, statementDay: bill.statementDay || statementDay, cards: Core.mergeCards(bill.cards, cards), settings: bill.settings || {} };
+      payload = { txs, statementDay: bill.statementDay || statementDay, cards: Core.mergeCards(bill.cards, cards), settings: bill.settings || {},
+        updatedAt: bill.updatedAt || (j.log.entries.map((e) => e.startedDateTime || '').sort().pop()) };
     } else if (Array.isArray(j)) payload = { txs: j };
     else if (Array.isArray(j?.txs)) payload = j;
     else if (Array.isArray(j?.transactions)) payload = { txs: j.transactions };
     else throw new Error('不认识的文件格式（支持 .har 或包含交易数组的 JSON）');
     if (!payload.txs.length) throw new Error('文件里没有找到信用卡交易记录');
-    setData({ ...payload, updatedAt: new Date().toISOString() }, 'file');
+    const at = new Date(payload.updatedAt || file.lastModified || Date.now()); // 统一成 UTC，合并时比较新旧
+    setData({ ...payload, updatedAt: (isNaN(at) ? new Date() : at).toISOString() }, 'file');
   }
 
   function requestFromScript() { window.postMessage({ type: 'br-request' }, location.origin); }
@@ -725,7 +737,6 @@
     detecting = false;
     checkScriptVersion(e.data);
     if (e.data.payload && Array.isArray(e.data.payload.txs) && e.data.payload.txs.length) {
-      if (data?.source === 'file') return; // 正在看导入的文件时不被覆盖
       setData(e.data.payload, 'script');
     } else if (!data) render();
   });
@@ -775,9 +786,9 @@
       if (data?.source === 'script') {
         if (!confirm('清除油猴脚本里累计保存的全部账单？（手动修改、实际到账、参数不受影响）')) return;
         window.postMessage({ type: 'br-clear' }, location.origin);
-        data = null; render();
+        parts.script = null; combineParts(); render();
       } else {
-        SS.del('br:data'); data = null; render(); requestFromScript();
+        SS.del('br:data'); parts.file = null; combineParts(); render(); requestFromScript();
       }
     };
     $('#btn-export').onclick = () => exportExcel().catch((err) => { console.error(err); alert(`导出失败：${err.message}`); });
@@ -972,7 +983,7 @@
     if (!Core) { document.body.textContent = '核心脚本加载失败'; return; }
     bind();
     const cached = SS.get('br:data');
-    if (cached?.txs?.length && cached.source === 'file') { data = cached; }
+    if (cached?.txs?.length && cached.source === 'file') { parts.file = cached; combineParts(); }
     render();
     // 向油猴脚本要数据。脚本可能晚于页面就绪（iOS 上的 Stay 要先和扩展后台通信，常常要好几秒），
     // 所以持续请求一段时间；新版脚本就绪时也会主动推送一次，之后随时到达都会显示
