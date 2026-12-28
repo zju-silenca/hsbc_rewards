@@ -78,11 +78,11 @@ web/
 - `mergeStore` 对新数据最早那一天只去掉旧的处理中交易，保留旧的已入账交易；它假设新数据从最新一笔起是连续的，所以网银搜索 / 筛选的结果（`isFilteredTx`）不能存进去。
 - 看板把油猴数据和导入的文件用 `mergeBills` 合并显示（已入账的取并集），导入的只存 sessionStorage，不写回油猴。
 - 看板地址（`https://hfhk.rewards.kdns.fr/`）出现在脚本的这些地方，改地址时一起改：
-  - `@match`、`@exclude`（排除开发测试站 `dev/`）
+  - `@match`（正式站和 `dev/` 都匹配）
   - `@downloadURL`、`@updateURL`：油猴从这里检查和下载更新
-  - `CONFIG.VIEWER_URL`：脚本按网址前缀判断是否在看板页，并排除 `dev/`
+  - `CONFIG.VIEWER_URL`：脚本按网址前缀判断是否在看板页
 
-  另外 `scripts/build.mjs` 里的 `PROD_BASE` 要同步：生成 dev 脚本时把它替换成 `DEV_BASE`。
+  另外 `scripts/build.mjs` 里的 `PROD_BASE` 要同步。
 - 正式站和开发测试站同源（都是 `hfhk.rewards.kdns.fr`），本机存储是共用的。`app.js` 在开发测试站给 localStorage / sessionStorage 的键加了 `dev:` 前缀，新增存储时要走 `LS` / `SS`，不要直接用 `localStorage`。
 - 「安装 / 更新脚本」按钮在正式站指向 `github.com/<仓库>/raw/script-vX.Y.Z/hsbc_bill_export.user.js`（构建时由 `SCRIPT_REF` 决定）。这个地址在暴力猴的白名单里，点击后直接弹出安装页，关闭后不会再弹一次；`github.io` 不在白名单里。按钮旁边保留了本站副本作为备用地址（GitHub 打不开时用）。
 
@@ -105,8 +105,9 @@ npm run dev        # build + 本地静态服务器，访问 http://localhost:878
 - **看板**：拖入 `.har` 或交易 JSON 即可看到数据，不需要油猴。
 - **看板和脚本联调**：在浏览器里安装 `http://localhost:8787/hsbc_bill_export.user.js`，并临时给脚本加上 `@match http://localhost:8787/*`。`CONFIG.VIEWER_LOCAL` 里已经包含 localhost。
 - **开发测试站**：`https://hfhk.rewards.kdns.fr/dev/`。`dev` 分支比 `main` 新，放还没发布的改动。push 到 `dev` 后 CI 重新部署整个 Pages 站点：正式站部分仍取最新的标签，不受影响；`dev/` 取这次提交。合入 `main` 不会触发部署。
-  - 在这里安装的是独立的 dev 脚本：名字带「(dev)」，命名空间不同，油猴里和正式版并存、存储分开；版本号后面带构建时间，每次部署后都能检查到更新。
-  - dev 脚本同样运行在汇丰网银上，面板标题是「账单导出 dev」。和正式版同时启用会出现两个面板，测试时可以先停用正式版。
+  - 在这里安装的是测试版脚本：`@name`、`@namespace` 和正式版相同，两者互相覆盖安装、共用油猴存储，不会同时运行。它只从 `dev/` 更新，版本号后面带构建时间，每次部署后都能检查到更新。
+  - 测试版会读写真实的账单数据：改存储格式时要保证正式版还能读。从正式版换到测试版后第一次运行会备份账单和参数（`bill-backup-v1`），面板上的「恢复备份」可以还原；清空账单时备份一起删除。
+  - 脚本用 `CONFIG.CHANNEL`（`prod` / `dev`）区分版本，并随 `br-data` 的 `channel` 告诉看板。看板据此提示「当前是测试版」或「安装测试版」；面板标题也会带「（测试版）」。
   - 开发测试站带 `<meta name="robots" content="noindex">`。线上 `dev/version.json` 里的 `commit` 是部署的提交。
   - 这些都在 `scripts/build.mjs` 里用 `DEPLOY_ENV=dev` 生成，源码里不需要改动。
 - **改完界面后自查**：

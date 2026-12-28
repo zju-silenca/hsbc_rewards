@@ -7,7 +7,6 @@
 // @match        https://www.hsbc.com.hk/*
 // @run-at       document-start
 // @match        https://hfhk.rewards.kdns.fr/*
-// @exclude      https://hfhk.rewards.kdns.fr/dev/*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
@@ -100,6 +99,8 @@
     FETCH_RETRY_MS: [1000, 3000, 8000],
     FETCH_GAP_MS: 300,
     VIEWER_URL: 'https://hfhk.rewards.kdns.fr/',
+    // 'prod' 正式版；构建开发测试站时改成 'dev'（测试版，「在线查看」打开 dev/）
+    CHANNEL: 'prod',
     VIEWER_LOCAL: ['http://localhost:8787/'], // 本地预览（npm run dev）
   };
 
@@ -1224,8 +1225,7 @@
   const HAS_GM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
   const HERE = typeof location !== 'undefined' ? location : null;
   const IS_HSBC = !!HERE && /(^|\.)hsbc\.com\.hk$/.test(HERE.hostname);
-  const IS_VIEWER = !!HERE && [CONFIG.VIEWER_URL, ...CONFIG.VIEWER_LOCAL].some((u) => HERE.href.startsWith(u))
-    && !HERE.href.startsWith(`${CONFIG.VIEWER_URL}dev/`);
+  const IS_VIEWER = !!HERE && [CONFIG.VIEWER_URL, ...CONFIG.VIEWER_LOCAL].some((u) => HERE.href.startsWith(u));
   if (typeof module !== 'undefined' && module.exports) module.exports = Core;
   if (typeof window !== 'undefined' && !window.HSBCBillCore) window.HSBCBillCore = Core;
   // 看板网页用 <script src="core.js" data-bill-core> 加载时只当计算库用
@@ -1240,6 +1240,19 @@
   const loadSettings = () => GM_getValue(SETTINGS_KEY, {}) || {};
   const saveSettings = (s) => GM_setValue(SETTINGS_KEY, s);
 
+  // ---------------- 测试版与正式版 ----------------
+  // 两者同名、互相覆盖安装，共用存储。从正式版换到测试版后第一次运行时，先备份账单和参数
+  const IS_DEV = CONFIG.CHANNEL === 'dev';
+  const CHANNEL_KEY = 'bill-channel-v1';
+  const BACKUP_KEY = 'bill-backup-v1'; // { at, store, settings }
+  const readBackup = () => GM_getValue(BACKUP_KEY, null);
+  if (GM_getValue(CHANNEL_KEY, 'prod') !== CONFIG.CHANNEL) {
+    if (IS_DEV && readStore()) GM_setValue(BACKUP_KEY, { at: new Date().toISOString(), store: readStore(), settings: loadSettings() });
+    GM_setValue(CHANNEL_KEY, CONFIG.CHANNEL);
+  }
+  /** 清空账单：备份里也有账单，一起删掉 */
+  const clearStore = () => { GM_deleteValue(STORE_KEY); GM_deleteValue(BACKUP_KEY); };
+
   // ---------------- 看板页面：数据桥 ----------------
   if (IS_VIEWER) {
     const send = () => {
@@ -1248,6 +1261,7 @@
         type: 'br-data',
         // 看板据此判断脚本是否需要更新；bridge 是消息格式版本，旧脚本（4.2.8 及以前）没有这两个字段
         bridge: 1,
+        channel: CONFIG.CHANNEL,
         version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '',
         payload: store ? { ...store, settings: { ...(store.settings || {}), ...loadSettings() } } : null,
       }, HERE.origin);
@@ -1255,7 +1269,7 @@
     window.addEventListener('message', (e) => {
       if (e.origin !== HERE.origin || !e.data || typeof e.data !== 'object') return;
       if (e.data.type === 'br-request') send();
-      if (e.data.type === 'br-clear') { GM_deleteValue(STORE_KEY); send(); }
+      if (e.data.type === 'br-clear') { clearStore(); send(); }
     });
     if (typeof GM_addValueChangeListener === 'function') {
       GM_addValueChangeListener(STORE_KEY, (name, oldV, newV, remote) => { if (remote) send(); });
@@ -1544,7 +1558,7 @@
   function openViewer() {
     const store = saveNow();
     if (!store?.txs?.length) { alert('还没有交易数据。请先点击页面信用卡展开详情账单，再点「拉取更新」。'); return; }
-    window.open(CONFIG.VIEWER_URL, '_blank', 'noopener,noreferrer');
+    window.open(CONFIG.VIEWER_URL + (IS_DEV ? 'dev/' : ''), '_blank', 'noopener,noreferrer');
     setStatus(`已打开在线看板（累计 ${store.txs.length} 条）`);
   }
 
@@ -1554,6 +1568,7 @@
   function setStatus(msg) { if (state.ui) state.ui.status.textContent = msg; }
   function updateUI() {
     if (!state.ui) return;
+    state.ui.restore.hidden = !readBackup();
     const savedTxs = readStore()?.txs || [];
     const meta = mergeCards(readStore()?.cards, state.cards);
     const split = splitByCard(savedTxs);
@@ -1570,7 +1585,7 @@
       + 'border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.2);padding:10px 12px;font:13px/1.5 sans-serif;color:#333;width:250px';
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;font-weight:bold;color:#db0011">
-        <span>账单导出</span><span data-x style="cursor:pointer;color:#999">－</span></div>
+        <span>账单导出${IS_DEV ? '（测试版）' : ''}</span><span data-x style="cursor:pointer;color:#999">－</span></div>
       <div data-body>
         <div data-count style="margin:4px 0"></div>
         <label style="display:flex;justify-content:space-between;margin:2px 0">发卡日 <input type="date" data-issue style="width:130px"></label>
@@ -1582,12 +1597,13 @@
           <button data-export>导出 Excel</button>
           <button data-har>导出 HAR</button>
           <button data-clear>清空已保存</button>
+          <button data-restore hidden>恢复备份</button>
         </div>
         <div data-status style="margin-top:4px;color:#888;font-size:12px"></div>
       </div>`;
     document.body.appendChild(box);
     const q = (s) => box.querySelector(s);
-    state.ui = { count: q('[data-count]'), status: q('[data-status]') };
+    state.ui = { count: q('[data-count]'), status: q('[data-status]'), restore: q('[data-restore]') };
     q('[data-issue]').value = st.issue || '';
     q('[data-reg]').value = st.reg || '';
     const persist = () => saveSettings({ ...loadSettings(), issue: q('[data-issue]').value, reg: q('[data-reg]').value });
@@ -1601,8 +1617,20 @@
     q('[data-view]').onclick = () => { try { openViewer(); } catch (e) { console.error(e); alert('打开在线看板失败：' + e.message); } };
     q('[data-har]').onclick = () => { try { exportHar(); } catch (e) { console.error(e); alert('导出 HAR 失败：' + e.message); } };
     q('[data-clear]').onclick = () => {
-      if (!confirm('清空油猴里累计保存的全部账单？（本次捕获的也一并清空）')) return;
-      GM_deleteValue(STORE_KEY); state.txs = []; updateUI(); setStatus('已清空');
+      if (!confirm('清空油猴里累计保存的全部账单？（本次捕获的和备份也一并清空）')) return;
+      clearTimeout(state.saveTimer);
+      clearStore(); state.txs = []; updateUI(); setStatus('已清空');
+    };
+    q('[data-restore]').onclick = () => {
+      const b = readBackup();
+      if (!b || !confirm(`恢复到 ${new Date(b.at).toLocaleString('zh-CN', { hour12: false })} 换到测试版之前的账单和参数？\n\n共 ${b.store.txs.length} 条，之后保存的内容会被覆盖。`)) return;
+      clearTimeout(state.saveTimer);
+      state.txs = [];
+      GM_setValue(STORE_KEY, b.store);
+      saveSettings(b.settings || {});
+      q('[data-issue]').value = b.settings?.issue || '';
+      q('[data-reg]').value = b.settings?.reg || '';
+      updateUI(); setStatus('已恢复备份');
     };
     updateUI();
   }

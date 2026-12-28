@@ -3,7 +3,7 @@
 //  - CSS/JS 改名为带内容哈希的 assets/<名>.<哈希>.<扩展名>，HTML 里的引用同步替换；
 //    文件名变了浏览器就会取新文件（GitHub Pages 统一缓存 10 分钟，HTML 最多晚 10 分钟更新）
 //  - 环境变量 SCRIPT_SRC 可指定供下载的油猴脚本（CI 用它取最新的 script-v* 标签）
-//  - DEPLOY_ENV=dev 构建开发测试站：供下载的脚本改成独立的「dev」脚本（见 devScript）
+//  - DEPLOY_ENV=dev 构建开发测试站：供下载的脚本改成测试版（见 devScript）
 //  - SCRIPT_REF：供下载的脚本所在的 git 标签（script-v*）。正式站的「安装脚本」按钮指向 GitHub 上这个标签的文件：
 //    github.com/…/raw/… 在暴力猴的白名单里，点击后直接弹出安装页，关掉也不会再弹一次（github.io 不在白名单）
 import { createHash } from 'node:crypto';
@@ -23,17 +23,19 @@ const DEV_BASE = `${PROD_BASE}dev/`;
 const isDev = process.env.DEPLOY_ENV === 'dev';
 const commit = (process.env.GITHUB_SHA || '').slice(0, 7) || null;
 
-// 开发测试站提供的脚本：换成 dev 地址、独立的名字和命名空间（油猴里与正式版并存、存储分开），
-// 版本号加上构建时间，每次部署 dev 后油猴都能检测到更新
+// 开发测试站提供的脚本（测试版）：名字和命名空间与正式版相同，安装时互相覆盖、共用存储，不会两个同时运行；
+// 只从 dev/ 更新，版本号加上构建时间，每次部署 dev 后油猴都能检测到更新
 function devScript(src) {
   const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 12);
-  if (!src.includes(PROD_BASE)) throw new Error(`脚本里没有找到正式站地址 ${PROD_BASE}，无法生成 dev 脚本`);
-  return src
-    .split(PROD_BASE).join(DEV_BASE)
-    .replace(/^(\/\/ @name\s+.+)$/m, '$1 (dev)')
-    .replace(/^(\/\/ @namespace\s+\S+)$/m, '$1-dev')
-    .replace(/^(\/\/ @version\s+\S+)$/m, `$1.${stamp}`)
-    .replace('<span>账单导出</span>', '<span>账单导出 dev</span>');
+  const rep = (s, re, to) => {
+    if (!re.test(s)) throw new Error(`脚本里没有找到 ${re}，无法生成测试版脚本`);
+    return s.replace(re, to);
+  };
+  let s = src;
+  for (const k of ['downloadURL', 'updateURL']) s = rep(s, new RegExp(`^(// @${k}\\s+)${PROD_BASE}(\\S+)$`, 'm'), `$1${DEV_BASE}$2`);
+  s = rep(s, /^(\/\/ @description\s+)/m, '$1【测试版】');
+  s = rep(s, /^(\/\/ @version\s+\S+)$/m, `$1.${stamp}`);
+  return rep(s, /CHANNEL: 'prod'/, "CHANNEL: 'dev'");
 }
 
 const coreSrc = resolve(root, '../hsbc_bill_export.user.js');
@@ -59,7 +61,7 @@ for (const [ref, src] of Object.entries(assets)) {
   map[ref] = name;
 }
 
-// 供下载的油猴脚本（dev 站换成独立的 dev 脚本），版本号写进 HTML 供看板判断已安装的脚本是否过旧
+// 供下载的油猴脚本（dev 站换成测试版），版本号写进 HTML 供看板判断已安装的脚本是否过旧
 const servedScript = isDev ? devScript(readFileSync(distSrc, 'utf8')) : readFileSync(distSrc, 'utf8');
 const servedVersion = (servedScript.match(/^\/\/ @version\s+(\S+)/m) || [])[1];
 if (!servedVersion) throw new Error('供下载的脚本里没有 @version');
@@ -77,6 +79,9 @@ for (const f of readdirSync(pub(''))) {
     .split('%SCRIPT_VERSION%').join(servedVersion)
     .split('%SITE_ENV%').join(isDev ? 'dev' : 'prod')
     .split('%INSTALL_URL%').join(installUrl)
+    // 「换回正式版」：dev 站不知道正式版标签，用 main 分支的文件
+    .split('%PROD_INSTALL_URL%').join(isDev ? `https://github.com/${REPO}/raw/main/hsbc_bill_export.user.js` : installUrl)
+    .split('%PROD_BASE%').join(PROD_BASE)
     .split('%ROBOTS%').join(isDev ? 'noindex, nofollow' : 'index, follow')
     // 安装按钮本身就指向本站副本时，不需要「备用地址」
     .replace(/<!--alt-->([\s\S]*?)<!--\/alt-->/g, (m, x) => (installUrl.includes('://') ? x : ''))

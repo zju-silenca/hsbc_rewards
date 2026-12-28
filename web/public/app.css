@@ -272,6 +272,10 @@ section > .card { margin-bottom: 16px; }
 .bridge-note.ok { background: var(--good-bg); color: var(--good-ink); }
 .bridge-note.warn { background: var(--bad-bg); color: var(--bad-ink); }
 
+.chan-note { max-width: 1240px; margin: 12px auto 0; padding: 8px 12px; border-radius: 8px; background: var(--bad-bg); color: var(--bad-ink); font-size: 13px; }
+.chan-note a { color: inherit; text-decoration: underline; }
+.chan-note[hidden] { display: none; }
+
 /* ---------- v2 布局 ---------- */
 .switch {
   display: inline-flex; align-items: center; gap: 8px; cursor: pointer;

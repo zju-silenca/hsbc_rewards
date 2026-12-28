@@ -750,6 +750,13 @@
     return 0;
   };
   function checkScriptVersion(msg) {
+    // 测试版和正式版脚本互相覆盖安装，提示当前装的是哪个（没有 channel 字段的是旧的正式版）
+    const devScript = msg.channel === 'dev', devSite = NS !== '';
+    for (const [id, on] of [['#note-dev-script', devScript], ['#note-prod-script', devSite && !devScript]]) {
+      $(id).hidden = !on;
+      $(`${id} [data-ver]`).textContent = msg.version || '';
+    }
+    if (devSite && !devScript) { $('#btn-update').hidden = true; return; } // 已提示安装测试版，不再提示更新
     if (!/^\d+(\.\d+)*$/.test(LATEST_SCRIPT)) return; // 本地未构建等情况
     let old;
     if (!msg.bridge) old = ''; // 4.2.8 及以前的脚本不报版本，一定是旧的
