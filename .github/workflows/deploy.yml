@@ -84,6 +84,7 @@ jobs:
         working-directory: ${{ runner.temp }}/dev/web
         env:
           DEPLOY_ENV: dev
+          SCRIPT_REF: dev-script
         run: |
           npm ci
           GITHUB_SHA="$(git rev-parse HEAD)" npm run build
@@ -93,8 +94,37 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
 
-  deploy:
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dev-script
+          path: ${{ runner.temp }}/site/dev/hsbc_bill_export.user.js
+          retention-days: 1
+
+  # 测试版脚本是构建时生成的，推到 dev-script 分支后才有 github.com/…/raw/… 地址（暴力猴白名单，不会弹两次安装）。
+  # 这个分支只有一个提交，每次覆盖；只有这个 job 有仓库写权限
+  dev-script:
     needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dev-script
+          path: out
+      - name: Push dev-script 分支
+        working-directory: out
+        env:
+          TOKEN: ${{ github.token }}
+          DEV: ${{ needs.build.outputs.dev }}
+        run: |
+          git init -q -b dev-script
+          git add hsbc_bill_export.user.js
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "测试版脚本（dev $DEV）"
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" dev-script
+
+  deploy:
+    needs: [build, dev-script]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

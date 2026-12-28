@@ -66,9 +66,10 @@ const servedScript = isDev ? devScript(readFileSync(distSrc, 'utf8')) : readFile
 const servedVersion = (servedScript.match(/^\/\/ @version\s+(\S+)/m) || [])[1];
 if (!servedVersion) throw new Error('供下载的脚本里没有 @version');
 
-// 「安装脚本」按钮：正式站用 GitHub 上该标签的文件（暴力猴白名单），否则用本站的副本
+// 「安装脚本」按钮：正式站用 GitHub 上该标签的文件，开发测试站用 CI 推到 dev-script 分支的文件（暴力猴白名单）；
+// 没有指定 SCRIPT_REF（本地构建）时用本站的副本
 const scriptRef = process.env.SCRIPT_REF || '';
-const installUrl = !isDev && /^script-v[\d.]+$/.test(scriptRef)
+const installUrl = (isDev ? scriptRef === 'dev-script' : /^script-v[\d.]+$/.test(scriptRef))
   ? `https://github.com/${REPO}/raw/${scriptRef}/hsbc_bill_export.user.js`
   : 'hsbc_bill_export.user.js';
 

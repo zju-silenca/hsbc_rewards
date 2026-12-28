@@ -84,7 +84,7 @@ web/
 
   另外 `scripts/build.mjs` 里的 `PROD_BASE` 要同步。
 - 正式站和开发测试站同源（都是 `hfhk.rewards.kdns.fr`），本机存储是共用的。`app.js` 在开发测试站给 localStorage / sessionStorage 的键加了 `dev:` 前缀，新增存储时要走 `LS` / `SS`，不要直接用 `localStorage`。
-- 「安装 / 更新脚本」按钮在正式站指向 `github.com/<仓库>/raw/script-vX.Y.Z/hsbc_bill_export.user.js`（构建时由 `SCRIPT_REF` 决定）。这个地址在暴力猴的白名单里，点击后直接弹出安装页，关闭后不会再弹一次；`github.io` 不在白名单里。按钮旁边保留了本站副本作为备用地址（GitHub 打不开时用）。
+- 「安装 / 更新脚本」按钮在正式站指向 `github.com/<仓库>/raw/script-vX.Y.Z/hsbc_bill_export.user.js`（构建时由 `SCRIPT_REF` 决定）。这个地址在暴力猴的白名单里，点击后直接弹出安装页，关闭后不会再弹一次；`github.io` 和自定义域名都不在白名单里。开发测试站指向 `raw/dev-script/…`：测试版是构建时生成的，由 CI 强制推送到只有一个提交的 `dev-script` 分支，不要手动改这个分支。按钮旁边保留了本站副本作为备用地址（GitHub 打不开时用）。
 
 ### 缓存
 - GitHub Pages 对所有文件统一缓存 10 分钟，不能单独设置。发版后 HTML、`.user.js`、`version.json` 最多晚 10 分钟更新。
