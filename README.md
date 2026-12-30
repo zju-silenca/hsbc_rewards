@@ -29,12 +29,13 @@
    - 电脑：在浏览器里安装「暴力猴」（Violentmonkey）或 Tampermonkey。打不开 Chrome 扩展商店时，可以改用 Microsoft Edge。
    - 手机：在应用商店安装 Microsoft Edge，再装扩展「暴力猴」；苹果手机用 Stay。
 2. **安装脚本**：打开 <https://github.com/zju-silenca/hsbc_rewards/raw/main/hsbc_bill_export.user.js>，按扩展的提示安装。打不开 GitHub 时用备用地址 <https://hfhk.rewards.kdns.fr/hsbc_bill_export.user.js>。
-3. **拉取账单**：登录 [汇丰网银](https://www.hsbc.com.hk/zh-cn/online/dashboard/)，点击信用卡展开详情账单，再点右下角面板的「拉取更新」。第一次会拉取全部账单，之后只拉新账单；想从头重新拉取时点「全量拉取」。
+3. **拉取账单**：登录 [汇丰网银](https://www.hsbc.com.hk/zh-cn/online/dashboard/)，点击信用卡展开详情账单，再点右下角面板的「拉取更新」。第一次会拉取网银能查到的全部账单，之后只拉新账单；想从头重新拉取时点「全量拉取」。
 4. **查看返利**：点面板的「在线查看」打开看板，或点「导出 Excel」。
    - 看板检测不到脚本时（部分手机浏览器），可以在面板点「导出 HAR」，再在看板点「导入文件」。
 
 ## 说明
 
+- **建议每个月至少拉取一次，并导出 HAR 备份**：汇丰网银只能查看过往 60 个历日的信用卡交易，更早的拉不到。已拉取的会一直保存在油猴里，但删除脚本、清空数据或更换设备后，超过 60 天的部分无法重新拉取。
 - 本项目与汇丰银行无关。返利按公开条款估算，实际以银行入账为准。
 - 欢迎提 issue 反馈问题或补充优惠规则。参与开发请先阅读 [AGENT.md](AGENT.md)。
 

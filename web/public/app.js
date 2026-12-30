@@ -791,7 +791,7 @@
     });
     $('#btn-clear').onclick = () => {
       if (data?.source === 'script') {
-        if (!confirm('清除油猴脚本里累计保存的全部账单？（手动修改、实际到账、参数不受影响）')) return;
+        if (!confirm('清除油猴脚本里累计保存的全部账单？（手动修改、实际到账、参数不受影响）\n\n汇丰只提供过往 60 天的交易，更早的清除后无法重新拉取，建议先在脚本面板导出 HAR 备份。')) return;
         window.postMessage({ type: 'br-clear' }, location.origin);
         parts.script = null; combineParts(); render();
       } else {

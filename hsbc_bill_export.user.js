@@ -1592,10 +1592,10 @@
         <label style="display:flex;justify-content:space-between;margin:2px 0">最红登记日 <input type="date" data-reg style="width:130px"></label>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
           <button data-fetch title="只拉新账单：拉到已保存的最新入账日就停">拉取更新</button>
-          <button data-full title="从头拉取所有页">全量拉取</button>
+          <button data-full title="从头拉取所有页（汇丰只提供过往 60 天的交易）">全量拉取</button>
           <button data-view style="background:#db0011;color:#fff;border:0;border-radius:4px;padding:2px 8px">在线查看</button>
           <button data-export>导出 Excel</button>
-          <button data-har>导出 HAR</button>
+          <button data-har title="备份账单，可在看板导入查看">导出 HAR</button>
           <button data-clear>清空已保存</button>
           <button data-restore hidden>恢复备份</button>
         </div>
@@ -1617,7 +1617,7 @@
     q('[data-view]').onclick = () => { try { openViewer(); } catch (e) { console.error(e); alert('打开在线看板失败：' + e.message); } };
     q('[data-har]').onclick = () => { try { exportHar(); } catch (e) { console.error(e); alert('导出 HAR 失败：' + e.message); } };
     q('[data-clear]').onclick = () => {
-      if (!confirm('清空油猴里累计保存的全部账单？（本次捕获的和备份也一并清空）')) return;
+      if (!confirm('清空油猴里累计保存的全部账单？（本次捕获的和备份也一并清空）\n\n汇丰只提供过往 60 天的交易，更早的清空后无法重新拉取，建议先导出 HAR 备份。')) return;
       clearTimeout(state.saveTimer);
       clearStore(); state.txs = []; updateUI(); setStatus('已清空');
     };

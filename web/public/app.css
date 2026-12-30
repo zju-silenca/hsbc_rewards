@@ -326,6 +326,7 @@ dialog.dlg-help { width: min(600px, calc(100vw - 32px)); }
 .help .ext-links { margin: 4px 0; padding-left: 18px; list-style: disc; }
 .help .ext-links li { margin: 2px 0; }
 .help a { overflow-wrap: anywhere; }
+.help-tip { padding: 10px 12px; border-radius: 8px; background: var(--good-bg); color: var(--good-ink); }
 .dlg-help .help { margin: 12px 0; }
 .chip.GOOGLEPAY, .chip.SAMSUNGPAY { background: var(--ap-bg); color: var(--ap-ink); }
 .params fieldset { align-content: start; }
